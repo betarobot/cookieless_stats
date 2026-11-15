@@ -1,0 +1,173 @@
+<?php
+
+/**
+ * @file
+ * Install, update and uninstall functions for Cookieless Stats.
+ */
+
+use Drupal\Core\Extension\Requirement\RequirementSeverity;
+use Drupal\Core\Hook\Attribute\LegacyRequirementsHook;
+
+/**
+ * Implements hook_schema().
+ */
+function cookieless_stats_schema(): array {
+  $schema['cookieless_stats_hit'] = [
+    'description' => 'Raw page hits, short-lived.',
+    'fields' => [
+      'hid' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
+      'ts' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'day' => ['type' => 'int', 'not null' => TRUE, 'default' => 0, 'description' => 'YYYYMMDD in the site timezone.'],
+      'hour' => ['type' => 'int', 'size' => 'tiny', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'visitor' => ['type' => 'char', 'length' => 32, 'not null' => TRUE, 'default' => ''],
+      'vid' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'path' => ['type' => 'varchar', 'length' => 255, 'not null' => TRUE, 'default' => ''],
+      'type' => ['type' => 'varchar', 'length' => 16, 'not null' => TRUE, 'default' => ''],
+      'pkey' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE, 'default' => ''],
+      'bundle' => ['type' => 'varchar', 'length' => 64, 'not null' => TRUE, 'default' => ''],
+      'front' => ['type' => 'int', 'size' => 'tiny', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'referrer_host' => ['type' => 'varchar', 'length' => 255, 'not null' => TRUE, 'default' => ''],
+      'device' => ['type' => 'varchar', 'length' => 8, 'not null' => TRUE, 'default' => ''],
+      'browser' => ['type' => 'varchar', 'length' => 16, 'not null' => TRUE, 'default' => ''],
+      'is_entry' => ['type' => 'int', 'size' => 'tiny', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+    ],
+    'primary key' => ['hid'],
+    'indexes' => [
+      'day' => ['day'],
+      'vid' => ['vid'],
+      'type_pkey' => ['type', 'pkey'],
+    ],
+  ];
+
+  $schema['cookieless_stats_visit'] = [
+    'description' => 'Visits (groups of hits by one visitor), short-lived.',
+    'fields' => [
+      'vid' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
+      'day' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+      'visitor' => ['type' => 'char', 'length' => 32, 'not null' => TRUE, 'default' => ''],
+      'started' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'last_seen' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'last_path' => ['type' => 'varchar', 'length' => 255, 'not null' => TRUE, 'default' => ''],
+      'last_ref' => [
+        'type' => 'varchar',
+        'length' => 255,
+        'not null' => TRUE,
+        'default' => '',
+        'description' => 'Internal referrer path of the last hit.',
+      ],
+      'recent_paths' => ['type' => 'varchar', 'length' => 1400, 'not null' => TRUE, 'default' => '[]'],
+      'entry_path' => ['type' => 'varchar', 'length' => 255, 'not null' => TRUE, 'default' => ''],
+      'entry_type' => ['type' => 'varchar', 'length' => 16, 'not null' => TRUE, 'default' => ''],
+      'entry_key' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE, 'default' => ''],
+      'referrer_host' => ['type' => 'varchar', 'length' => 255, 'not null' => TRUE, 'default' => ''],
+      'device' => ['type' => 'varchar', 'length' => 8, 'not null' => TRUE, 'default' => ''],
+      'browser' => ['type' => 'varchar', 'length' => 16, 'not null' => TRUE, 'default' => ''],
+      'pageviews' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+    ],
+    'primary key' => ['vid'],
+    'indexes' => [
+      'visitor_last_seen' => ['visitor', 'last_seen'],
+      'day' => ['day'],
+    ],
+  ];
+
+  $schema['cookieless_stats_daily'] = [
+    'description' => 'Long-lived daily aggregates per dimension.',
+    'fields' => [
+      'day' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+      'dim' => ['type' => 'varchar', 'length' => 16, 'not null' => TRUE, 'default' => ''],
+      'dkey' => ['type' => 'varchar', 'length' => 255, 'not null' => TRUE, 'default' => ''],
+      'pageviews' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'visitors' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'visits' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'entries' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'exits' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+    ],
+    'primary key' => ['day', 'dim', 'dkey'],
+    'indexes' => [
+      'dim_day' => ['dim', 'day'],
+    ],
+  ];
+
+  $schema['cookieless_stats_node'] = [
+    'description' => 'Per-node view counters, exposed to Views.',
+    'fields' => [
+      'nid' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'total_views' => ['type' => 'int', 'size' => 'big', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'views_7d' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'views_30d' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'visitors_30d' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'last_viewed' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+    ],
+    'primary key' => ['nid'],
+  ];
+
+  return $schema;
+}
+
+/**
+ * Implements hook_install().
+ *
+ * Imports totals from the legacy Statistics module once, if it left its
+ * table behind.
+ */
+function cookieless_stats_install(bool $is_syncing): void {
+  if ($is_syncing) {
+    return;
+  }
+  $database = \Drupal::database();
+  if (!$database->schema()->tableExists('node_counter')) {
+    return;
+  }
+  $select = $database->select('node_counter', 'c');
+  $select->addField('c', 'nid');
+  $select->addField('c', 'totalcount', 'total_views');
+  $select->addField('c', 'timestamp', 'last_viewed');
+  $select->leftJoin('cookieless_stats_node', 'n', 'n.nid = c.nid');
+  $select->isNull('n.nid');
+  $database->insert('cookieless_stats_node')
+    ->fields(['nid', 'total_views', 'last_viewed'])
+    ->from($select)
+    ->execute();
+}
+
+/**
+ * Implements hook_uninstall().
+ */
+function cookieless_stats_uninstall(): void {
+  \Drupal::state()->deleteMultiple([
+    'cookieless_stats.salt',
+    'cookieless_stats.last_error',
+  ]);
+  $database = \Drupal::database();
+  if ($database->schema()->tableExists('flood')) {
+    $database->delete('flood')
+      ->condition('event', ['cookieless_stats.hit', 'cookieless_stats.hit_ip'], 'IN')
+      ->execute();
+  }
+}
+
+/**
+ * Implements hook_requirements().
+ */
+#[LegacyRequirementsHook]
+function cookieless_stats_requirements(string $phase): array {
+  $requirements = [];
+  if ($phase !== 'runtime') {
+    return $requirements;
+  }
+  $error = \Drupal::state()->get('cookieless_stats.last_error');
+  if (is_array($error) && (int) ($error['time'] ?? 0) > \Drupal::time()->getRequestTime() - 86400) {
+    $requirements['cookieless_stats_error'] = [
+      'title' => t('Cookieless Stats'),
+      'severity' => class_exists(RequirementSeverity::class) ? RequirementSeverity::Warning : REQUIREMENT_WARNING,
+      'value' => t('Recording a hit failed recently.'),
+      'description' => t('@time: @class: @message', [
+        '@time' => \Drupal::service('date.formatter')->format((int) $error['time'], 'custom', 'Y-m-d H:i'),
+        '@class' => (string) ($error['class'] ?? ''),
+        '@message' => (string) ($error['message'] ?? ''),
+      ]),
+    ];
+  }
+  return $requirements;
+}

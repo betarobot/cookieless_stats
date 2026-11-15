@@ -1,0 +1,191 @@
+<?php
+
+namespace Drupal\cookieless_stats;
+
+use Drupal\Core\Database\Connection;
+
+/**
+ * Computes the daily aggregates of the raw hit and visit rows of one day.
+ */
+class Aggregator {
+
+  /**
+   * Page types that have a bundle dimension.
+   */
+  const BUNDLE_TYPES = ['node', 'term', 'view'];
+
+  /**
+   * Most keys stored per day for the unbounded dimensions.
+   *
+   * The rest is summed into one row with the key (other), so forged paths or
+   * referrers cannot grow the daily table without bound.
+   */
+  const DIM_LIMIT = 1000;
+
+  /**
+   * The unbounded dimensions and the metric that ranks their keys.
+   */
+  const CAPPED_DIMS = ['path' => 'pageviews', 'referrer' => 'visits'];
+
+  /**
+   * Constructs an Aggregator.
+   */
+  public function __construct(protected Connection $database) {
+  }
+
+  /**
+   * Computes every dimension of a day.
+   *
+   * @return array[]
+   *   Rows with the keys dim, dkey, pageviews, visitors, visits, entries and
+   *   exits.
+   */
+  public function computeDay(int $day): array {
+    // The exit of a visit is its latest hit: highest ts, then highest hid.
+    $exit_hids = [];
+    $result = $this->database->select('cookieless_stats_hit', 'h')
+      ->fields('h', ['hid', 'vid'])
+      ->condition('h.day', $day)
+      ->orderBy('h.ts')
+      ->orderBy('h.hid')
+      ->execute();
+    foreach ($result as $hit) {
+      $exit_hids[(int) $hit->vid] = (int) $hit->hid;
+    }
+
+    $groups = [];
+    $result = $this->database->select('cookieless_stats_hit', 'h')
+      ->fields('h', ['hid', 'vid', 'visitor', 'path', 'type', 'pkey', 'bundle', 'hour', 'is_entry'])
+      ->condition('h.day', $day)
+      ->execute();
+    foreach ($result as $hit) {
+      $exit = $exit_hids[(int) $hit->vid] === (int) $hit->hid;
+      $this->add($groups, 'total', '', $hit, $exit);
+      $this->add($groups, 'path', $hit->path, $hit, $exit);
+      $this->add($groups, 'page', $hit->type . ':' . $hit->pkey, $hit, $exit);
+      if ($hit->bundle !== '' && in_array($hit->type, self::BUNDLE_TYPES, TRUE)) {
+        $this->add($groups, 'bundle', $hit->type . ':' . $hit->bundle, $hit, $exit);
+      }
+      $groups['hour'][(string) $hit->hour]['pageviews'] = ($groups['hour'][(string) $hit->hour]['pageviews'] ?? 0) + 1;
+    }
+
+    $rows = [];
+    foreach ($groups as $dim => $keys) {
+      foreach ($keys as $dkey => $group) {
+        $rows[] = [
+          'dim' => $dim,
+          'dkey' => (string) $dkey,
+          'pageviews' => $group['pageviews'],
+          'visitors' => isset($group['visitors']) ? count($group['visitors']) : 0,
+          'visits' => isset($group['visits']) ? count($group['visits']) : 0,
+          'entries' => $group['entries'] ?? 0,
+          'exits' => $group['exits'] ?? 0,
+        ];
+      }
+    }
+    return $this->capRows(array_merge($rows, $this->computeVisitDims($day)));
+  }
+
+  /**
+   * Keeps the top keys of the capped dimensions and sums the rest.
+   *
+   * The summed visitors of (other) add up per-key distinct counts, so they can
+   * exceed the true number of distinct visitors in the remainder.
+   *
+   * @param array[] $rows
+   *   Rows of all dimensions.
+   *
+   * @return array[]
+   *   The rows with the capped dimensions reduced.
+   */
+  protected function capRows(array $rows): array {
+    $by_dim = [];
+    foreach ($rows as $i => $row) {
+      if (isset(self::CAPPED_DIMS[$row['dim']])) {
+        $by_dim[$row['dim']][$i] = $row;
+      }
+    }
+    foreach ($by_dim as $dim => $dim_rows) {
+      if (count($dim_rows) <= self::DIM_LIMIT) {
+        continue;
+      }
+      $metric = self::CAPPED_DIMS[$dim];
+      uasort($dim_rows, fn(array $a, array $b) => [$b[$metric], $a['dkey']] <=> [$a[$metric], $b['dkey']]);
+      $other = [
+        'dim' => $dim,
+        'dkey' => '(other)',
+        'pageviews' => 0,
+        'visitors' => 0,
+        'visits' => 0,
+        'entries' => 0,
+        'exits' => 0,
+      ];
+      $position = 0;
+      foreach ($dim_rows as $i => $row) {
+        if ($position++ < self::DIM_LIMIT) {
+          continue;
+        }
+        unset($rows[$i]);
+        foreach (['pageviews', 'visitors', 'visits', 'entries', 'exits'] as $column) {
+          $other[$column] += $row[$column];
+        }
+      }
+      $rows[] = $other;
+    }
+    return array_values($rows);
+  }
+
+  /**
+   * Adds a hit to a dimension group.
+   */
+  protected function add(array &$groups, string $dim, string $dkey, object $hit, bool $exit): void {
+    $group = &$groups[$dim][$dkey];
+    $group['pageviews'] = ($group['pageviews'] ?? 0) + 1;
+    $group['visitors'][$hit->visitor] = TRUE;
+    $group['visits'][$hit->vid] = TRUE;
+    $group['entries'] = ($group['entries'] ?? 0) + (int) $hit->is_entry;
+    $group['exits'] = ($group['exits'] ?? 0) + ($exit ? 1 : 0);
+  }
+
+  /**
+   * Computes the referrer, device and browser dimensions from visit rows.
+   */
+  protected function computeVisitDims(int $day): array {
+    $groups = [];
+    $result = $this->database->select('cookieless_stats_visit', 'v')
+      ->fields('v', ['visitor', 'referrer_host', 'device', 'browser', 'pageviews'])
+      ->condition('v.day', $day)
+      ->execute();
+    foreach ($result as $visit) {
+      $referrer = $visit->referrer_host === '' ? '(direct)' : $visit->referrer_host;
+      $keys = ['device' => $visit->device, 'browser' => $visit->browser];
+      if ($referrer !== '(internal)') {
+        $keys['referrer'] = $referrer;
+      }
+      foreach ($keys as $dim => $dkey) {
+        $group = &$groups[$dim][$dkey];
+        $group['visits'] = ($group['visits'] ?? 0) + 1;
+        $group['visitors'][$visit->visitor] = TRUE;
+        $group['pageviews'] = ($group['pageviews'] ?? 0) + (int) $visit->pageviews;
+        unset($group);
+      }
+    }
+
+    $rows = [];
+    foreach ($groups as $dim => $keys) {
+      foreach ($keys as $dkey => $group) {
+        $rows[] = [
+          'dim' => $dim,
+          'dkey' => (string) $dkey,
+          'pageviews' => $group['pageviews'],
+          'visitors' => count($group['visitors']),
+          'visits' => $group['visits'],
+          'entries' => $group['visits'],
+          'exits' => 0,
+        ];
+      }
+    }
+    return $rows;
+  }
+
+}

@@ -1,0 +1,62 @@
+cookieless_stats.hit:
+  path: '/cookieless-stats/hit'
+  defaults:
+    _controller: '\Drupal\cookieless_stats\Controller\HitController::collect'
+  methods: [POST]
+  requirements:
+    # Public beacon endpoint: the payload is verified by an HMAC signature.
+    _access: 'TRUE'
+  options:
+    no_cache: TRUE
+
+cookieless_stats.dashboard:
+  path: '/admin/reports/cookieless-stats'
+  defaults:
+    _controller: '\Drupal\cookieless_stats\Controller\DashboardController::overview'
+    _title: 'Cookieless stats'
+  requirements:
+    _permission: 'view cookieless stats'
+  options:
+    _admin_route: TRUE
+
+cookieless_stats.detail:
+  path: '/admin/reports/cookieless-stats/{dim}/{dkey}'
+  defaults:
+    _controller: '\Drupal\cookieless_stats\Controller\DashboardController::detail'
+    _title: 'Cookieless stats'
+  requirements:
+    _permission: 'view cookieless stats'
+    dim: 'page|bundle|path|referrer'
+    dkey: '.+'
+  options:
+    _admin_route: TRUE
+
+cookieless_stats.node:
+  path: '/node/{node}/stats'
+  defaults:
+    _controller: '\Drupal\cookieless_stats\Controller\DashboardController::node'
+    _title: 'Stats'
+  requirements:
+    _permission: 'view cookieless stats'
+    node: \d+
+  options:
+    _admin_route: TRUE
+    parameters:
+      node:
+        type: entity:node
+
+cookieless_stats.settings:
+  path: '/admin/config/system/cookieless-stats'
+  defaults:
+    _form: '\Drupal\cookieless_stats\Form\SettingsForm'
+    _title: 'Cookieless stats'
+  requirements:
+    _permission: 'administer cookieless stats'
+
+cookieless_stats.purge:
+  path: '/admin/config/system/cookieless-stats/purge'
+  defaults:
+    _form: '\Drupal\cookieless_stats\Form\PurgeForm'
+    _title: 'Purge all data'
+  requirements:
+    _permission: 'administer cookieless stats'

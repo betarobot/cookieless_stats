@@ -1,0 +1,33 @@
+services:
+  cookieless_stats.salt:
+    class: Drupal\cookieless_stats\SaltManager
+    arguments: ['@state', '@datetime.time', '@config.factory']
+  cookieless_stats.visitor_hasher:
+    class: Drupal\cookieless_stats\VisitorHasher
+    arguments: ['@cookieless_stats.salt']
+  cookieless_stats.page_context:
+    class: Drupal\cookieless_stats\PageContext
+    arguments: ['@current_route_match', '@path.matcher', '@private_key']
+  cookieless_stats.page_attachments:
+    class: Drupal\cookieless_stats\PageAttachments
+    arguments: ['@cookieless_stats.page_context', '@config.factory', '@router.admin_context', '@current_user', '@path.matcher', '@path.current', '@?path_alias.manager']
+  cookieless_stats.visit_resolver:
+    class: Drupal\cookieless_stats\VisitResolver
+    arguments: ['@database', '@config.factory']
+  cookieless_stats.tracker:
+    class: Drupal\cookieless_stats\Tracker
+    arguments: ['@database', '@config.factory', '@cookieless_stats.visitor_hasher', '@cookieless_stats.page_context', '@cookieless_stats.visit_resolver', '@flood', '@current_user', '@datetime.time', '@path.matcher', '@?path_alias.manager']
+  cookieless_stats.aggregator:
+    class: Drupal\cookieless_stats\Aggregator
+    arguments: ['@database']
+  cookieless_stats.rollup:
+    class: Drupal\cookieless_stats\Rollup
+    arguments: ['@database', '@config.factory', '@datetime.time', '@cookieless_stats.aggregator', '@cache_tags.invalidator']
+  cookieless_stats.report:
+    class: Drupal\cookieless_stats\Report
+    arguments: ['@database', '@config.factory', '@datetime.time', '@cookieless_stats.aggregator', '@cookieless_stats.rollup']
+  cookieless_stats.chart:
+    class: Drupal\cookieless_stats\ChartBuilder
+  cookieless_stats.labels:
+    class: Drupal\cookieless_stats\LabelResolver
+    arguments: ['@entity_type.manager', '@config.factory']

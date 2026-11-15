@@ -1,0 +1,40 @@
+{#
+/**
+ * @file
+ * Dashboard layout. Variables are prepared by DashboardController.
+ *
+ * Available variables:
+ * - picker: The range picker render array.
+ * - kpis: List of tiles with label, value, change, change_class, description.
+ * - kpi_help: Visible explanation of the Visitors figure.
+ * - empty: TRUE when the range holds no pageviews.
+ * - sections: List of title, help (optional) and content render arrays.
+ */
+#}
+<div class="cls-dashboard">
+  {{ picker }}
+  {% if empty %}
+    <p class="cls-empty">{{ 'No data'|t }}</p>
+  {% endif %}
+  <div class="cls-kpis">
+    {% for kpi in kpis %}
+      <div class="cls-kpi" title="{{ kpi.description }}">
+        <div class="cls-kpi__label">{{ kpi.label }}</div>
+        <div class="cls-kpi__value">{{ kpi.value }}</div>
+        <div class="cls-kpi__change {{ kpi.change_class }}">{{ kpi.change }}</div>
+      </div>
+    {% endfor %}
+  </div>
+  {% if kpi_help %}
+    <p class="cls-help">{{ kpi_help }}</p>
+  {% endif %}
+  {% for section in sections %}
+    <section class="cls-section">
+      <h2>{{ section.title }}</h2>
+      {% if section.help %}
+        <p class="cls-help">{{ section.help }}</p>
+      {% endif %}
+      {{ section.content }}
+    </section>
+  {% endfor %}
+</div>

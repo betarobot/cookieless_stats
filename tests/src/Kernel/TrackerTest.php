@@ -1,0 +1,305 @@
+<?php
+
+namespace Drupal\Tests\cookieless_stats\Kernel;
+
+use Drupal\Core\DependencyInjection\ContainerBuilder;
+use Drupal\Core\Flood\MemoryBackend;
+use Drupal\KernelTests\KernelTestBase;
+use Drupal\cookieless_stats\Tracker;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use Symfony\Component\HttpFoundation\Request;
+
+/**
+ * Tests recording of beacon hits.
+ *
+ * @group cookieless_stats
+ */
+#[RunTestsInSeparateProcesses]
+class TrackerTest extends KernelTestBase {
+
+  /**
+   * A desktop Chrome user agent.
+   */
+  const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+
+  /**
+   * Timestamp 2026-03-10 23:30:00 UTC, which is 01:30 on 03-11 in Riga.
+   */
+  const NOW = 1773185400;
+
+  /**
+   * {@inheritdoc}
+   */
+  protected static $modules = ['cookieless_stats', 'node', 'user', 'system'];
+
+  /**
+   * {@inheritdoc}
+   */
+  public function register(ContainerBuilder $container): void {
+    parent::register($container);
+    $container->register('datetime.time', TestTime::class);
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  protected function setUp(): void {
+    parent::setUp();
+    $this->installSchema('cookieless_stats', [
+      'cookieless_stats_hit', 'cookieless_stats_visit', 'cookieless_stats_node',
+    ]);
+    $this->installConfig(['cookieless_stats', 'system']);
+    $this->config('system.date')->set('timezone.default', 'Europe/Riga')->save();
+    $this->container->get('datetime.time')->now = self::NOW;
+  }
+
+  /**
+   * Builds a beacon request.
+   */
+  protected function request(array $overrides = [], string $ua = self::UA, ?string $raw = NULL, string $ip = '203.0.113.5'): Request {
+    $page = $this->container->get('cookieless_stats.page_context');
+    $ctx = $page->encode(['t' => 'node', 'k' => '7', 'b' => 'article', 'f' => 0]);
+    $payload = $overrides + ['p' => '/Blog/Post/', 'r' => '', 'c' => $ctx, 's' => $page->sign($ctx)];
+    return Request::create('http://example.com/cookieless-stats/hit', 'POST', [], [], [], [
+      'HTTP_USER_AGENT' => $ua,
+      'REMOTE_ADDR' => $ip,
+      'CONTENT_TYPE' => 'application/json',
+    ], $raw ?? json_encode($payload));
+  }
+
+  /**
+   * Records a request.
+   */
+  protected function record(Request $request): bool {
+    return $this->container->get('cookieless_stats.tracker')->record($request);
+  }
+
+  /**
+   * Counts rows of a table.
+   */
+  protected function rows(string $table): int {
+    return (int) $this->container->get('database')->select($table)->countQuery()->execute()->fetchField();
+  }
+
+  /**
+   * A valid hit writes a hit and a visit row.
+   */
+  public function testValidHit(): void {
+    $this->assertTrue($this->record($this->request()));
+    $this->assertSame(1, $this->rows('cookieless_stats_visit'));
+    $hits = $this->container->get('database')->select('cookieless_stats_hit', 'h')->fields('h')->execute()->fetchAll();
+    $this->assertCount(1, $hits);
+    $hit = $hits[0];
+    $this->assertSame('/blog/post', $hit->path);
+    $this->assertSame('node', $hit->type);
+    $this->assertSame('7', $hit->pkey);
+    $this->assertSame('article', $hit->bundle);
+    $this->assertSame('desktop', $hit->device);
+    $this->assertSame('Chrome', $hit->browser);
+    $this->assertSame(20260311, (int) $hit->day);
+    $this->assertSame(1, (int) $hit->hour);
+    $this->assertSame(1, (int) $hit->is_entry);
+    $this->assertSame('', $hit->referrer_host);
+    $this->assertSame(32, strlen($hit->visitor));
+  }
+
+  /**
+   * Node hits increment the node counter.
+   */
+  public function testNodeCounter(): void {
+    $this->record($this->request());
+    $counter = fn() => $this->container->get('database')->select('cookieless_stats_node', 'n')
+      ->fields('n', ['total_views', 'last_viewed'])->condition('nid', 7)->execute()->fetchObject();
+    $this->assertSame(1, (int) $counter()->total_views);
+    $this->container->get('datetime.time')->now = self::NOW + 60;
+    $this->record($this->request());
+    $this->assertSame(2, (int) $counter()->total_views);
+    $this->assertSame(self::NOW + 60, (int) $counter()->last_viewed);
+  }
+
+  /**
+   * Bad signatures write nothing.
+   */
+  public function testBadSignature(): void {
+    $this->assertFalse($this->record($this->request(['s' => str_repeat('0', 64)])));
+    $this->assertSame(0, $this->rows('cookieless_stats_hit'));
+    $this->assertSame(0, $this->rows('cookieless_stats_visit'));
+  }
+
+  /**
+   * Oversized bodies write nothing.
+   */
+  public function testOversizedBody(): void {
+    $this->assertFalse($this->record($this->request(['r' => str_repeat('a', 5000)])));
+    $this->assertSame(0, $this->rows('cookieless_stats_hit'));
+  }
+
+  /**
+   * Malformed payloads write nothing.
+   */
+  public function testMalformedPayload(): void {
+    $this->assertFalse($this->record($this->request([], self::UA, 'not json')));
+    $this->assertFalse($this->record($this->request(['p' => 123])));
+    $this->assertFalse($this->record($this->request(['p' => 'http://x'])));
+    $this->assertFalse($this->record($this->request(['p' => "/bad\xff"])));
+    $this->assertFalse($this->record($this->request(['p' => '/bad%ff'])));
+    $this->assertSame(0, $this->rows('cookieless_stats_hit'));
+    $this->assertSame(0, $this->rows('cookieless_stats_visit'));
+  }
+
+  /**
+   * Bots are not recorded.
+   */
+  public function testBot(): void {
+    $this->assertFalse($this->record($this->request([], 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)')));
+    $this->assertSame(0, $this->rows('cookieless_stats_hit'));
+  }
+
+  /**
+   * Excluded paths are not recorded.
+   */
+  public function testExcludedPath(): void {
+    $this->assertFalse($this->record($this->request(['p' => '/admin/content'])));
+    $this->assertFalse($this->record($this->request(['p' => '/User/1'])));
+    $this->assertSame(0, $this->rows('cookieless_stats_hit'));
+  }
+
+  /**
+   * Users with an excluded role are not recorded.
+   */
+  public function testExcludedRole(): void {
+    $account = $this->createMock('Drupal\Core\Session\AccountInterface');
+    $account->method('getRoles')->willReturn(['authenticated', 'administrator']);
+    $this->container->set('current_user', $account);
+    $this->assertFalse($this->record($this->request()));
+    $this->assertSame(0, $this->rows('cookieless_stats_hit'));
+  }
+
+  /**
+   * A visitor is limited to the flood limit within the window.
+   */
+  public function testFlood(): void {
+    for ($i = 0; $i < 120; $i++) {
+      $this->assertTrue($this->record($this->request()), "Hit $i");
+    }
+    $this->assertFalse($this->record($this->request()));
+    $this->assertSame(120, $this->rows('cookieless_stats_hit'));
+    $this->assertTrue($this->record($this->request([], self::UA, NULL, '203.0.113.99')));
+  }
+
+  /**
+   * Many different visitors behind one IP are limited by the IP flood check.
+   */
+  public function testIpFlood(): void {
+    $this->config('cookieless_stats.settings')->set('flood_limit', 2)->save();
+    // Each user agent is a different visitor hash; the IP limit is 5 x 2.
+    for ($i = 0; $i < 10; $i++) {
+      $this->assertTrue($this->record($this->request([], self::UA . " v$i")), "Hit $i");
+    }
+    $this->assertFalse($this->record($this->request([], self::UA . ' v10')));
+    $this->assertSame(10, $this->rows('cookieless_stats_hit'));
+    $this->assertTrue($this->record($this->request([], self::UA, NULL, '203.0.113.99')));
+  }
+
+  /**
+   * The raw IP address is never used as a flood identifier.
+   */
+  public function testIpFloodStoresNoRawIp(): void {
+    $flood = new class($this->container->get('request_stack')) extends MemoryBackend {
+
+      /**
+       * Registered events.
+       *
+       * @var string[][]
+       */
+      public array $seen = [];
+
+      /**
+       * {@inheritdoc}
+       */
+      public function register($name, $window = 3600, $identifier = NULL) {
+        $this->seen[] = [$name, (string) $identifier];
+        parent::register($name, $window, $identifier);
+      }
+
+    };
+    $this->container->set('flood', $flood);
+    $this->record($this->request([], self::UA, NULL, '203.0.113.5'));
+    $events = array_column($flood->seen, 0);
+    $this->assertContains('cookieless_stats.hit_ip', $events);
+    foreach ($flood->seen as [, $identifier]) {
+      $this->assertStringNotContainsString('203.0.113.5', $identifier);
+    }
+  }
+
+  /**
+   * Global Privacy Control and Do Not Track are honored when enabled.
+   */
+  public function testGpcDnt(): void {
+    foreach (['HTTP_SEC_GPC' => '1', 'HTTP_DNT' => '1'] as $header => $value) {
+      $request = $this->request();
+      $request->headers->set(substr($header, 5), $value);
+      $this->assertFalse($this->record($request), $header);
+    }
+    $this->assertSame(0, $this->rows('cookieless_stats_hit'));
+
+    $this->config('cookieless_stats.settings')->set('honor_gpc_dnt', FALSE)->save();
+    $request = $this->request();
+    $request->headers->set('DNT', '1');
+    $this->assertTrue($this->record($request));
+  }
+
+  /**
+   * A declared Content-Length above the limit is rejected before reading.
+   */
+  public function testContentLengthRejected(): void {
+    $request = $this->request();
+    $request->headers->set('Content-Length', '4097');
+    $this->assertFalse($this->record($request));
+    $this->assertSame(0, $this->rows('cookieless_stats_hit'));
+  }
+
+  /**
+   * External and internal referrers are reduced to a host.
+   */
+  public function testReferrers(): void {
+    $this->record($this->request(['r' => 'https://www.Google.com/search?q=secret']));
+    $this->record($this->request(['r' => 'http://www.example.com/Other/?q=1'], self::UA, NULL, '203.0.113.6'));
+    $hosts = $this->container->get('database')->select('cookieless_stats_hit', 'h')
+      ->fields('h', ['referrer_host'])->orderBy('hid')->execute()->fetchCol();
+    $this->assertSame(['google.com', '(internal)'], $hosts);
+    $dump = json_encode($this->container->get('database')->select('cookieless_stats_hit', 'h')->fields('h')->execute()->fetchAll())
+      . json_encode($this->container->get('database')->select('cookieless_stats_visit', 'v')->fields('v')->execute()->fetchAll());
+    $this->assertStringNotContainsString('secret', $dump);
+    $this->assertStringNotContainsString('q=1', $dump);
+  }
+
+  /**
+   * Tests path normalisation.
+   *
+   * @dataProvider pathProvider
+   */
+  #[DataProvider('pathProvider')]
+  public function testNormalizePath(string $input, string $expected): void {
+    $this->assertSame($expected, Tracker::normalizePath($input));
+  }
+
+  /**
+   * Data provider for testNormalizePath().
+   */
+  public static function pathProvider(): array {
+    return [
+      'trailing slash and case' => ['/Blog/', '/blog'],
+      'root' => ['/', '/'],
+      'query and fragment' => ['/a?x=1#y', '/a'],
+      'double slashes' => ['//a//b', '/a/b'],
+      'unicode' => ['/žurnāls', '/žurnāls'],
+      'percent encoded' => ['/%C5%BEurn%C4%81ls', '/žurnāls'],
+      'encoded space' => ['/a%20b', '/a b'],
+      'invalid utf8' => ['/%FF', ''],
+      'long' => ['/' . str_repeat('a', 299), '/' . str_repeat('a', 254)],
+    ];
+  }
+
+}

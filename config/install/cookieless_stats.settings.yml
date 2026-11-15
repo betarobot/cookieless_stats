@@ -1,0 +1,33 @@
+excluded_roles:
+  - administrator
+excluded_paths: "/admin/*\n/user/*\n/batch*"
+honor_gpc_dnt: true
+bot_patterns:
+  - bot
+  - crawl
+  - spider
+  - slurp
+  - headless
+  - lighthouse
+  - preview
+  - curl
+  - wget
+  - python
+  - httpclient
+  - java/
+  - go-http
+  - facebookexternalhit
+  - monitor
+  - pingdom
+  - uptime
+  - scrapy
+  - libwww
+  - okhttp
+  - phantomjs
+  - axios
+  - node-fetch
+visit_timeout: 30
+raw_retention_days: 2
+aggregate_retention_days: 0
+flood_limit: 120
+flood_window: 600

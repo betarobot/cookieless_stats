@@ -1,0 +1,19 @@
+beacon:
+  version: VERSION
+  js:
+    js/beacon.js: {}
+  dependencies:
+    - core/drupal
+    - core/drupalSettings
+    - core/once
+
+dashboard:
+  version: VERSION
+  css:
+    component:
+      css/cookieless-stats.css: {}
+  js:
+    js/charts.js: {}
+  dependencies:
+    - core/drupal
+    - core/once

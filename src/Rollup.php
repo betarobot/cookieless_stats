@@ -1,0 +1,194 @@
+<?php
+
+namespace Drupal\cookieless_stats;
+
+use Drupal\Component\Datetime\TimeInterface;
+use Drupal\Core\Cache\CacheTagsInvalidatorInterface;
+use Drupal\Core\Config\ConfigFactoryInterface;
+use Drupal\Core\Database\Connection;
+
+/**
+ * Rolls raw rows up into daily aggregates, keeps counters fresh and prunes.
+ */
+class Rollup {
+
+  /**
+   * Constructs a Rollup.
+   */
+  public function __construct(
+    protected Connection $database,
+    protected ConfigFactoryInterface $configFactory,
+    protected TimeInterface $time,
+    protected Aggregator $aggregator,
+    protected CacheTagsInvalidatorInterface $cacheTagsInvalidator,
+  ) {}
+
+  /**
+   * Returns today as YYYYMMDD in the site timezone.
+   */
+  protected function today(): int {
+    $tz = (string) $this->configFactory->get('system.date')->get('timezone.default') ?: 'UTC';
+    return Range::dayOf($this->time->getRequestTime(), $tz);
+  }
+
+  /**
+   * Returns past days that have raw hits but no daily total yet, oldest first.
+   *
+   * @return int[]
+   *   The days.
+   */
+  public function pendingDays(): array {
+    $rolled = $this->database->select('cookieless_stats_daily', 'd')
+      ->fields('d', ['day'])
+      ->condition('d.dim', 'total');
+    $query = $this->database->select('cookieless_stats_hit', 'h')
+      ->fields('h', ['day'])
+      ->distinct()
+      ->condition('h.day', $this->today(), '<')
+      ->condition('h.day', $rolled, 'NOT IN')
+      ->orderBy('h.day');
+    return array_map('intval', $query->execute()->fetchCol());
+  }
+
+  /**
+   * Rolls pending days, oldest first, within a day and time budget.
+   *
+   * At least one day is rolled when any is pending.
+   *
+   * @return int
+   *   The number of days rolled.
+   */
+  public function run(int $budgetSeconds = 5, int $maxDays = 31): int {
+    $start = microtime(TRUE);
+    $rolled = 0;
+    foreach ($this->pendingDays() as $day) {
+      if ($rolled >= $maxDays || ($rolled > 0 && microtime(TRUE) - $start >= $budgetSeconds)) {
+        break;
+      }
+      $this->rollupDay($day);
+      $rolled++;
+    }
+    return $rolled;
+  }
+
+  /**
+   * Replaces the daily rows of a day with freshly computed ones.
+   */
+  public function rollupDay(int $day): void {
+    $rows = $this->aggregator->computeDay($day);
+    $transaction = $this->database->startTransaction();
+    $this->database->delete('cookieless_stats_daily')->condition('day', $day)->execute();
+    foreach (array_chunk($rows, 500) as $chunk) {
+      $insert = $this->database->insert('cookieless_stats_daily')
+        ->fields(['day', 'dim', 'dkey', 'pageviews', 'visitors', 'visits', 'entries', 'exits']);
+      foreach ($chunk as $row) {
+        $insert->values(['day' => $day] + $row);
+      }
+      $insert->execute();
+    }
+    unset($transaction);
+  }
+
+  /**
+   * Recomputes the windowed node counters from daily rows and today's hits.
+   */
+  public function refreshNodeCounters(): void {
+    $today = $this->today();
+    $from_7 = Range::addDays($today, -6);
+    $from_30 = Range::addDays($today, -29);
+
+    $totals = [];
+    $add = function (int $nid, int $day, int $views, int $visitors) use (&$totals, $from_7): void {
+      $totals[$nid] ??= ['views_7d' => 0, 'views_30d' => 0, 'visitors_30d' => 0];
+      $totals[$nid]['views_30d'] += $views;
+      $totals[$nid]['visitors_30d'] += $visitors;
+      if ($day >= $from_7) {
+        $totals[$nid]['views_7d'] += $views;
+      }
+    };
+
+    $result = $this->database->select('cookieless_stats_daily', 'd')
+      ->fields('d', ['day', 'dkey', 'pageviews', 'visitors'])
+      ->condition('d.dim', 'page')
+      ->condition('d.dkey', 'node:%', 'LIKE')
+      ->condition('d.day', $from_30, '>=')
+      ->condition('d.day', $today, '<')
+      ->execute();
+    foreach ($result as $row) {
+      $nid = substr($row->dkey, 5);
+      if (ctype_digit($nid)) {
+        $add((int) $nid, (int) $row->day, (int) $row->pageviews, (int) $row->visitors);
+      }
+    }
+    $query = $this->database->select('cookieless_stats_hit', 'h');
+    $query->addField('h', 'pkey');
+    $query->addExpression('COUNT(*)', 'pageviews');
+    $query->addExpression('COUNT(DISTINCT h.visitor)', 'visitors');
+    $result = $query
+      ->condition('h.day', $today)
+      ->condition('h.type', 'node')
+      ->groupBy('h.pkey')
+      ->execute();
+    foreach ($result as $row) {
+      if (ctype_digit($row->pkey)) {
+        $add((int) $row->pkey, $today, (int) $row->pageviews, (int) $row->visitors);
+      }
+    }
+
+    $current = [];
+    $result = $this->database->select('cookieless_stats_node', 'n')
+      ->fields('n', ['nid', 'views_7d', 'views_30d', 'visitors_30d'])
+      ->execute();
+    foreach ($result as $row) {
+      $current[(int) $row->nid] = [
+        'views_7d' => (int) $row->views_7d,
+        'views_30d' => (int) $row->views_30d,
+        'visitors_30d' => (int) $row->visitors_30d,
+      ];
+    }
+
+    $zero = ['views_7d' => 0, 'views_30d' => 0, 'visitors_30d' => 0];
+    $tags = [];
+    foreach ($totals + array_map(fn() => $zero, $current) as $nid => $values) {
+      if (($current[$nid] ?? $zero) === $values) {
+        continue;
+      }
+      $this->database->merge('cookieless_stats_node')
+        ->key('nid', $nid)
+        ->fields($values)
+        ->execute();
+      $tags[] = 'cookieless_stats:node:' . $nid;
+    }
+    if ($tags) {
+      $this->cacheTagsInvalidator->invalidateTags($tags);
+    }
+  }
+
+  /**
+   * Deletes rolled-up raw rows past retention, and old daily rows.
+   */
+  public function prune(): void {
+    $settings = $this->configFactory->get('cookieless_stats.settings');
+    $today = $this->today();
+
+    $retention = max(1, (int) $settings->get('raw_retention_days'));
+    $cutoff = Range::addDays($today, -$retention);
+    foreach (['cookieless_stats_hit', 'cookieless_stats_visit'] as $table) {
+      $rolled = $this->database->select('cookieless_stats_daily', 'd')
+        ->fields('d', ['day'])
+        ->condition('d.dim', 'total');
+      $this->database->delete($table)
+        ->condition('day', $cutoff, '<=')
+        ->condition('day', $rolled, 'IN')
+        ->execute();
+    }
+
+    $aggregate = (int) $settings->get('aggregate_retention_days');
+    if ($aggregate > 0) {
+      $this->database->delete('cookieless_stats_daily')
+        ->condition('day', Range::addDays($today, -$aggregate), '<')
+        ->execute();
+    }
+  }
+
+}

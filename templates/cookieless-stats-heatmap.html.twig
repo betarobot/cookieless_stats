@@ -1,0 +1,23 @@
+{#
+/**
+ * @file
+ * Weekday by hour heatmap. Variables are precomputed by ChartBuilder::heatmap().
+ */
+#}
+<figure class="cls-chart cls-chart--heatmap">
+  <svg viewBox="{{ view_box }}" role="img" aria-label="{{ aria_label }}" focusable="false">
+    {% for label in day_labels %}
+      <text class="cls-text" x="30" y="{{ label.y }}" text-anchor="end">{{ label.text }}</text>
+    {% endfor %}
+    {% for label in hour_labels %}
+      <text class="cls-text" x="{{ label.x }}" y="10">{{ label.text }}</text>
+    {% endfor %}
+    {% for cell in cells %}
+      <rect class="cls-cell cls-heat-{{ cell.level }}" x="{{ cell.x }}" y="{{ cell.y }}" width="{{ cell.w }}" height="{{ cell.h }}" rx="2" tabindex="0" data-label="{{ cell.label }}" data-value="{{ cell.value }}"><title>{{ cell.text }}</title></rect>
+    {% endfor %}
+  </svg>
+  <details class="cls-data">
+    <summary>{{ 'Show data table'|t }}</summary>
+    {{ table }}
+  </details>
+</figure>

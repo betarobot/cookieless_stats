@@ -1,0 +1,196 @@
+<?php
+
+namespace Drupal\cookieless_stats\Form;
+
+use Drupal\Core\Config\ConfigFactoryInterface;
+use Drupal\Core\Config\TypedConfigManagerInterface;
+use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Drupal\Core\Form\ConfigFormBase;
+use Drupal\Core\Form\FormStateInterface;
+use Drupal\Core\Url;
+use Drupal\user\RoleInterface;
+use Symfony\Component\DependencyInjection\ContainerInterface;
+
+/**
+ * Settings form for Cookieless Stats.
+ */
+class SettingsForm extends ConfigFormBase {
+
+  /**
+   * Constructs a SettingsForm.
+   *
+   * @param \Drupal\Core\Config\ConfigFactoryInterface $config_factory
+   *   The config factory.
+   * @param \Drupal\Core\Config\TypedConfigManagerInterface $typed_config_manager
+   *   The typed config manager.
+   * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entityTypeManager
+   *   The entity type manager.
+   */
+  public function __construct(
+    ConfigFactoryInterface $config_factory,
+    TypedConfigManagerInterface $typed_config_manager,
+    protected EntityTypeManagerInterface $entityTypeManager,
+  ) {
+    parent::__construct($config_factory, $typed_config_manager);
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public static function create(ContainerInterface $container): static {
+    return new static(
+      $container->get('config.factory'),
+      $container->get('config.typed'),
+      $container->get('entity_type.manager'),
+    );
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function getFormId(): string {
+    return 'cookieless_stats_settings';
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  protected function getEditableConfigNames(): array {
+    return ['cookieless_stats.settings'];
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function buildForm(array $form, FormStateInterface $form_state): array {
+    $config = $this->config('cookieless_stats.settings');
+
+    $form['stored'] = [
+      '#type' => 'details',
+      '#title' => $this->t('What is stored'),
+      '#open' => TRUE,
+      'text' => [
+        '#markup' => '<p>' . $this->t('No cookies are set and no IP address or full user agent is stored. Visitors are told apart by a hash that mixes the request details with a salt that changes every day, so a person cannot be followed from one day to the next. For each page view only the path, the referrer host (never the full referrer URL) and coarse device and browser classes are kept. Raw rows are kept for the number of days set below; after that only daily totals remain.') . '</p>',
+      ],
+    ];
+
+    $roles = [];
+    foreach ($this->entityTypeManager->getStorage('user_role')->loadMultiple() as $id => $role) {
+      if ($id !== RoleInterface::ANONYMOUS_ID) {
+        $roles[$id] = $role->label();
+      }
+    }
+    $form['excluded_roles'] = [
+      '#type' => 'checkboxes',
+      '#title' => $this->t('Excluded roles'),
+      '#description' => $this->t('Visits by users with these roles are not tracked.'),
+      '#options' => $roles,
+      '#default_value' => $config->get('excluded_roles') ?? [],
+    ];
+    $form['excluded_paths'] = [
+      '#type' => 'textarea',
+      '#title' => $this->t('Excluded paths'),
+      '#description' => $this->t('One path per line. The * character is a wildcard, for example /admin/*.'),
+      '#default_value' => $config->get('excluded_paths'),
+      '#rows' => 4,
+    ];
+    $form['honor_gpc_dnt'] = [
+      '#type' => 'checkbox',
+      '#title' => $this->t('Honor Global Privacy Control and Do Not Track'),
+      '#default_value' => $config->get('honor_gpc_dnt'),
+    ];
+    $form['bot_patterns'] = [
+      '#type' => 'textarea',
+      '#title' => $this->t('Bot patterns'),
+      '#description' => $this->t('One case-insensitive User-Agent fragment per line. Matching requests are ignored.'),
+      '#default_value' => implode("\n", $config->get('bot_patterns') ?? []),
+      '#rows' => 8,
+    ];
+    $form['visit_timeout'] = [
+      '#type' => 'number',
+      '#title' => $this->t('Visit timeout (minutes)'),
+      '#description' => $this->t('Inactivity after which a new visit starts.'),
+      '#min' => 5,
+      '#max' => 240,
+      '#default_value' => $config->get('visit_timeout'),
+      '#required' => TRUE,
+    ];
+    $form['raw_retention_days'] = [
+      '#type' => 'number',
+      '#title' => $this->t('Raw data retention (days)'),
+      '#description' => $this->t('Raw hits and visits are deleted after this many days.'),
+      '#min' => 1,
+      '#max' => 30,
+      '#default_value' => $config->get('raw_retention_days'),
+      '#required' => TRUE,
+    ];
+    $form['aggregate_retention_days'] = [
+      '#type' => 'number',
+      '#title' => $this->t('Daily totals retention (days)'),
+      '#description' => $this->t('0 keeps daily totals forever.'),
+      '#min' => 0,
+      '#max' => 3650,
+      '#default_value' => $config->get('aggregate_retention_days'),
+      '#required' => TRUE,
+    ];
+    $form['flood_limit'] = [
+      '#type' => 'number',
+      '#title' => $this->t('Flood limit (hits)'),
+      '#description' => $this->t('Maximum hits accepted per client within the flood window.'),
+      '#min' => 1,
+      '#default_value' => $config->get('flood_limit'),
+      '#required' => TRUE,
+    ];
+    $form['flood_window'] = [
+      '#type' => 'number',
+      '#title' => $this->t('Flood window (seconds)'),
+      '#min' => 60,
+      '#default_value' => $config->get('flood_window'),
+      '#required' => TRUE,
+    ];
+
+    $form = parent::buildForm($form, $form_state);
+    $form['actions']['purge'] = [
+      '#type' => 'link',
+      '#title' => $this->t('Purge all data'),
+      '#url' => Url::fromRoute('cookieless_stats.purge'),
+      '#attributes' => ['class' => ['button', 'button--danger']],
+    ];
+    return $form;
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function validateForm(array &$form, FormStateInterface $form_state): void {
+    parent::validateForm($form, $form_state);
+    $raw = (int) $form_state->getValue('raw_retention_days');
+    $aggregate = (int) $form_state->getValue('aggregate_retention_days');
+    if ($aggregate !== 0 && $aggregate <= $raw) {
+      $form_state->setErrorByName('aggregate_retention_days', $this->t('Daily totals retention must be 0 or longer than the raw data retention.'));
+    }
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function submitForm(array &$form, FormStateInterface $form_state): void {
+    $patterns = array_values(array_filter(
+      array_map('trim', preg_split('/\R/', (string) $form_state->getValue('bot_patterns'))),
+      'strlen'
+    ));
+    $this->config('cookieless_stats.settings')
+      ->set('excluded_roles', array_values(array_filter($form_state->getValue('excluded_roles'))))
+      ->set('excluded_paths', trim((string) $form_state->getValue('excluded_paths')))
+      ->set('honor_gpc_dnt', (bool) $form_state->getValue('honor_gpc_dnt'))
+      ->set('bot_patterns', $patterns)
+      ->set('visit_timeout', (int) $form_state->getValue('visit_timeout'))
+      ->set('raw_retention_days', (int) $form_state->getValue('raw_retention_days'))
+      ->set('aggregate_retention_days', (int) $form_state->getValue('aggregate_retention_days'))
+      ->set('flood_limit', (int) $form_state->getValue('flood_limit'))
+      ->set('flood_window', (int) $form_state->getValue('flood_window'))
+      ->save();
+    parent::submitForm($form, $form_state);
+  }
+
+}

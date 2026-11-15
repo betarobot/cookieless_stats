@@ -1,0 +1,23 @@
+{#
+/**
+ * @file
+ * Horizontal bar chart. Variables are precomputed by ChartBuilder::hbar().
+ */
+#}
+<figure class="cls-chart cls-chart--hbar">
+  {% if bars %}
+    <svg viewBox="{{ view_box }}" role="img" aria-label="{{ aria_label }}" focusable="false">
+      {% for bar in bars %}
+        <text class="cls-text" x="{{ bar.bar_x - 8 }}" y="{{ bar.text_y }}" text-anchor="end">{{ bar.short }}</text>
+        <rect class="cls-bar" x="{{ bar.bar_x }}" y="{{ bar.y }}" width="{{ bar.width }}" height="16" rx="2" tabindex="0" data-label="{{ bar.label }}" data-value="{{ bar.value }}"><title>{{ bar.text }}</title></rect>
+        <text class="cls-text" x="{{ bar.value_x }}" y="{{ bar.text_y }}">{{ bar.value }}</text>
+      {% endfor %}
+    </svg>
+    <details class="cls-data">
+      <summary>{{ 'Show data table'|t }}</summary>
+      {{ table }}
+    </details>
+  {% else %}
+    <p class="cls-empty">{{ 'No data'|t }}</p>
+  {% endif %}
+</figure>

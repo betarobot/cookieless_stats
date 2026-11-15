@@ -1,0 +1,236 @@
+# Cookieless Stats
+
+## Contents
+
+- Introduction
+- Requirements
+- Installation
+- Configuration
+- How it works
+- What is stored
+- Suggested privacy-policy wording
+- Views usage
+- Known limitations
+- Uninstall
+
+## Introduction
+
+Cookieless Stats gives an approximate picture of site traffic without cookies,
+localStorage or sessionStorage, device fingerprinting, stored IP addresses or
+any external service. It runs on plain PHP and a SQL database, with no
+third-party libraries, no CDN and no build step.
+
+It provides:
+
+- Pageviews, approximate daily unique visitors and approximate visits.
+- Page-kind awareness: nodes (with bundle), Views pages (view and display),
+  taxonomy terms and other routes.
+- Landing and exit pages, referrer hosts, device and browser classes, and a
+  weekday by hour heatmap.
+- A dashboard at `/admin/reports/cookieless-stats` with charts, drill-down
+  reports and a "Stats" tab on each node.
+- Per-node counters exposed to Views.
+
+Charts are server-rendered inline SVG. Every chart has a "Show data table"
+toggle with the same numbers.
+
+## Requirements
+
+- Drupal `^10.3 || ^11`, PHP 8.1 or later.
+- Core Node module.
+
+## Installation
+
+Install as any Drupal module, for example `composer require drupal/cookieless_stats`
+and enable it at `/admin/modules` or with `drush en cookieless_stats`.
+
+If the legacy Statistics module left a `node_counter` table behind, its
+total views and last-viewed times are imported once on install.
+
+## Configuration
+
+Settings are at `/admin/config/system/cookieless-stats`
+(permission "Administer cookieless stats"):
+
+- Excluded roles (default: administrator).
+- Excluded paths, one per line, `*` is a wildcard (default: `/admin/*`,
+  `/user/*`, `/batch*`).
+- Honor Global Privacy Control and Do Not Track (default: on). When on, the
+  beacon does not send anything for visitors who have either signal set.
+- Bot patterns: case-insensitive tokens matched against the user agent.
+- Visit timeout in minutes (default: 30).
+- Raw retention in days (default: 2, minimum 1).
+- Aggregate retention in days (default: 0, keep forever).
+- Flood limit and window (default: 120 hits per 600 seconds per visitor hash,
+  and five times that per client IP, to stop forged user agents).
+
+Permissions:
+
+- "View cookieless stats": dashboard, drill-down reports, node Stats tab.
+- "Administer cookieless stats": settings form and "Purge all data"
+  (`/admin/config/system/cookieless-stats/purge`).
+
+The dashboard range is chosen with `?range=7d|30d|90d|12m` or `?from=&to=`
+(Y-m-d). The default is 30 days, with a comparison to the previous period.
+
+### Reverse proxy / CDN
+
+Visitors are told apart partly by their IP address. Behind a reverse proxy,
+load balancer or CDN, Drupal only sees the proxy's address unless you
+configure `$settings['reverse_proxy']`, `$settings['reverse_proxy_addresses']`
+and the matching header settings in `settings.php`. Without this, every
+visitor collapses into one (or a few), and the visitor counts and the flood
+limits will be wrong.
+
+## How it works
+
+1. On non-admin pages the module attaches a small script and a signed page
+   context (page kind, key, bundle, front page flag) to `drupalSettings`. The
+   context is signed with an HMAC using the site's private key. Because the
+   tracking is done by a script, it works with the anonymous page cache and
+   Dynamic Page Cache.
+2. The script sends one beacon per page load to `POST /cookieless-stats/hit`
+   with the path, the referrer and the signed context. It stores nothing on
+   the client and does not read screen size, timezone or other device traits.
+3. The endpoint always answers `204` with an empty body. It silently drops a
+   hit when the payload is malformed or over 4 KB, the signature is wrong, the
+   user agent looks like a bot, the user has an excluded role, the path is
+   excluded, or the flood limit is exceeded.
+4. Otherwise it computes a visitor hash, assigns the hit to a visit and writes
+   one hit row.
+
+Visitor hash:
+
+```
+substr(hash_hmac('sha256', ip . "\n" . user_agent . "\n" . accept_language . "\n" . host, daily_salt), 0, 32)
+```
+
+The salt is 32 random bytes kept in State and replaced on the first hit of each
+day (site timezone) or by cron. The previous salt is overwritten, so a visitor
+cannot be recognised on another day. Because the hash includes
+`Accept-Language`, two people with the same IP and browser can often be told
+apart.
+
+Visit threading: for a hit by visitor V, candidates are V's visits from today
+that were active within the visit timeout.
+
+- If the referrer is on this site and its path is among a candidate's last
+  five paths, the hit continues that candidate (most recently active first).
+  This copes with back/forward and several tabs.
+- A reload (same path as the candidate's last path, with the same or an empty
+  referrer) continues that candidate.
+- Anything else, including external or empty referrers, starts a new visit.
+  The first hit of a visit is its entry.
+
+Cron computes daily aggregates for each finished day, then deletes raw rows
+older than the raw retention, refreshes the per-node counters and applies the
+aggregate retention. If cron runs irregularly, the dashboard rolls up finished
+days before rendering. Today is always read live from the raw tables. Raw rows
+of a day are never deleted before that day is aggregated.
+
+## What is stored
+
+No cookies are set and nothing is stored in the browser. No IP address, full
+user agent, full referrer URL or query string is ever stored.
+
+Raw hits, table `cookieless_stats_hit` (kept for the raw retention period):
+
+- `hid`: row id.
+- `ts`: hit time, Unix timestamp.
+- `day`: day as YYYYMMDD in the site timezone.
+- `hour`: hour of day, 0 to 23.
+- `visitor`: 32-character hash described above, valid for one day only.
+- `vid`: id of the visit the hit belongs to.
+- `path`: normalised path, without query string, at most 255 characters.
+- `type`, `pkey`, `bundle`: page kind (`node`, `view`, `term`, `route`), its
+  key (for example a node id or `view:display`) and its bundle or vocabulary.
+- `front`: whether the page is the front page.
+- `referrer_host`: host of an external referrer, empty if none.
+- `device`: `mobile`, `tablet` or `desktop`.
+- `browser`: Chrome, Firefox, Safari, Edge, Opera, Samsung or Other.
+- `is_entry`: whether the hit started a visit.
+
+Raw visits, table `cookieless_stats_visit` (kept for the raw retention period):
+
+- `vid`, `day`, `visitor` (same daily hash), `started`, `last_seen`,
+  `pageviews`.
+- `last_path`, `last_ref` (internal referrer path of the last hit) and
+  `recent_paths` (the last five paths, JSON), used only for threading.
+- `entry_path`, `entry_type`, `entry_key`: the landing page.
+- `referrer_host`, `device`, `browser`.
+
+Daily aggregates, table `cookieless_stats_daily` (kept for the aggregate
+retention period, by default forever): `day`, `dim`, `dkey`, `pageviews`,
+`visitors`, `visits`, `entries`, `exits`. Dimensions are `total`, `path`,
+`page`, `bundle`, `referrer`, `device`, `browser` and `hour`. Aggregates
+contain no visitor hashes. Per day, only the top 1000 `path` keys (by
+pageviews) and top 1000 `referrer` keys (by visits) are kept; the rest is
+summed into one row with the key `(other)`.
+
+Per-node counters, table `cookieless_stats_node`: `nid`, `total_views`,
+`views_7d`, `views_30d`, `visitors_30d`, `last_viewed`.
+
+Other: the current daily salt in State (`cookieless_stats.salt`), and Flood API
+entries keyed by the visitor hash and by a salted hash of the client IP (never
+the raw IP), which Drupal's flood cleanup removes after the flood window. If
+recording a hit fails, the time, exception class and a short message are kept
+in State (`cookieless_stats.last_error`) and shown on the status report for 24
+hours; nothing is written to the log, because core adds the client IP to log
+entries.
+
+Defaults: raw rows are kept 2 days (minimum 1), aggregates forever. Salt
+rotation: daily. Logged-in users are recognised only through the session
+cookie Drupal already sets for them, which the module reads server-side to
+apply role exclusion; it sets and stores no cookie of its own.
+
+## Suggested privacy-policy wording
+
+> We measure visits to this website with software that runs on our own
+> server. It sets no cookies and stores nothing on your device. It does not
+> store your IP address. Your IP address, browser and language are combined
+> with a secret that changes every day into a short code that cannot be traced
+> back to you or linked to a visit on another day. We keep the pages you view,
+> the website you came from (host name only), and a rough device and browser
+> type. Detailed records are deleted after 2 days; only daily totals remain.
+> No data is shared with other parties. If your browser sends a Global Privacy
+> Control or Do Not Track signal, nothing is recorded.
+
+Adjust it to match your retention settings and consult your own legal advice.
+
+## Views usage
+
+The table `cookieless_stats_node` is joined to `node_field_data`. In a node
+View, add fields, sorts or filters from the "Cookieless stats" group:
+
+- Total views, Views (7 days), Views (30 days), Visitors (30 days).
+- Last viewed (date).
+
+For example, a "Popular content" block: show nodes, sort by "Views (7 days)"
+descending. `total_views` and `last_viewed` are updated on each hit; the
+7-day, 30-day and visitor columns are recomputed on cron.
+
+There is also a "View count" extra field for node displays, hidden by default;
+enable it under Manage display. The Statistics module's API and field names are
+not emulated.
+
+## Known limitations
+
+- Unique visitors are approximate. Same IP, same browser and same language
+  within 30 minutes with no referrer merge. A visit crossing midnight splits.
+  Visitors over a range are visitor-days, not true unique people.
+- Stats can be inflated by anyone who sends fake beacons, like any
+  client-side analytics.
+- Concurrent hits can occasionally create duplicate visits.
+- The daily rollup runs in PHP memory. It is comfortable up to roughly
+  20-30k hits per day with a 128 MB memory_limit.
+- Drill-down pages show no referrers, because the referrer is recorded per
+  visit, not per page.
+- Node and term titles in reports are shown to anyone with "View cookieless
+  stats", whatever their node access.
+- The node view-count extra field updates on cron.
+
+## Uninstall
+
+Uninstalling drops all module tables and deletes the salt and error State keys
+and the module's Flood entries. Use "Purge all data" first if you only want to
+clear the statistics while keeping the module.

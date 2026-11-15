@@ -1,0 +1,55 @@
+cookieless_stats.settings:
+  type: config_object
+  label: 'Cookieless Stats settings'
+  mapping:
+    excluded_roles:
+      type: sequence
+      label: 'Roles excluded from tracking'
+      sequence:
+        type: string
+        label: 'Role machine name'
+    excluded_paths:
+      type: string
+      label: 'Excluded paths, one per line'
+    honor_gpc_dnt:
+      type: boolean
+      label: 'Honor Global Privacy Control and Do Not Track'
+    bot_patterns:
+      type: sequence
+      label: 'Lowercase User-Agent tokens identifying bots'
+      sequence:
+        type: string
+        label: 'Token'
+    visit_timeout:
+      type: integer
+      label: 'Visit timeout in minutes'
+      constraints:
+        Range:
+          min: 5
+          max: 240
+    raw_retention_days:
+      type: integer
+      label: 'Days to keep raw hits and visits'
+      constraints:
+        Range:
+          min: 1
+          max: 30
+    aggregate_retention_days:
+      type: integer
+      label: 'Days to keep daily aggregates (0 keeps forever)'
+      constraints:
+        Range:
+          min: 0
+          max: 3650
+    flood_limit:
+      type: integer
+      label: 'Maximum hits per client within the flood window'
+      constraints:
+        Range:
+          min: 1
+    flood_window:
+      type: integer
+      label: 'Flood window in seconds'
+      constraints:
+        Range:
+          min: 60

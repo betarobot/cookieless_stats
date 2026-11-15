@@ -1,0 +1,190 @@
+<?php
+
+namespace Drupal\Tests\cookieless_stats\Kernel;
+
+use Drupal\Core\Path\PathMatcherInterface;
+use Drupal\Core\Routing\RouteMatch;
+use Drupal\KernelTests\KernelTestBase;
+use Drupal\Tests\node\Traits\NodeCreationTrait;
+use Drupal\Tests\user\Traits\UserCreationTrait;
+use Drupal\cookieless_stats\PageContext;
+use Drupal\node\Entity\NodeType;
+use Drupal\path_alias\Entity\PathAlias;
+use Drupal\taxonomy\Entity\Term;
+use Drupal\taxonomy\Entity\Vocabulary;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Session\Session;
+use Symfony\Component\HttpFoundation\Session\Storage\MockArraySessionStorage;
+use Symfony\Component\Routing\Route;
+
+/**
+ * Tests page context resolution, signing and attachments.
+ *
+ * @group cookieless_stats
+ */
+#[RunTestsInSeparateProcesses]
+class PageContextTest extends KernelTestBase {
+
+  use NodeCreationTrait;
+  use UserCreationTrait;
+
+  /**
+   * {@inheritdoc}
+   */
+  protected static $modules = [
+    'cookieless_stats', 'node', 'taxonomy', 'user', 'system', 'field', 'text', 'filter', 'path_alias',
+  ];
+
+  /**
+   * {@inheritdoc}
+   */
+  protected function setUp(): void {
+    parent::setUp();
+    $this->installEntitySchema('user');
+    $this->installEntitySchema('node');
+    $this->installEntitySchema('taxonomy_term');
+    $this->installEntitySchema('path_alias');
+    $this->installSchema('node', ['node_access']);
+    $this->installConfig(['cookieless_stats']);
+    NodeType::create(['type' => 'article', 'name' => 'Article'])->save();
+  }
+
+  /**
+   * Builds a PageContext for a route with the given parameters.
+   */
+  protected function context(string $name, array $defaults = [], array $params = [], bool $front = FALSE): PageContext {
+    $matcher = $this->createStub(PathMatcherInterface::class);
+    $matcher->method('isFrontPage')->willReturn($front);
+    $path = '/' . $name . implode('', array_map(fn($key) => '/{' . $key . '}', array_keys($params)));
+    $route_match = new RouteMatch($name, new Route($path, $defaults), $params);
+    return new PageContext($route_match, $matcher, $this->container->get('private_key'));
+  }
+
+  /**
+   * Tests a node route.
+   */
+  public function testNode(): void {
+    $node = $this->createNode(['type' => 'article', 'nid' => 5]);
+    $ctx = $this->context('entity.node.canonical', [], ['node' => $node])->build();
+    $this->assertSame(['t' => 'node', 'k' => '5', 'b' => 'article', 'f' => 0], $ctx);
+  }
+
+  /**
+   * Tests a Views page display route, regardless of pager.
+   */
+  public function testView(): void {
+    $ctx = $this->context('view.test_page_display.page_1', ['view_id' => 'test_page_display', 'display_id' => 'page_1'])->build();
+    $this->assertSame(['t' => 'view', 'k' => 'test_page_display:page_1', 'b' => 'test_page_display', 'f' => 0], $ctx);
+  }
+
+  /**
+   * Tests a term route.
+   */
+  public function testTerm(): void {
+    Vocabulary::create(['vid' => 'tags', 'name' => 'Tags'])->save();
+    $term = Term::create(['vid' => 'tags', 'name' => 'x']);
+    $term->save();
+    $ctx = $this->context('entity.taxonomy_term.canonical', [], ['taxonomy_term' => $term])->build();
+    $this->assertSame(['t' => 'term', 'k' => (string) $term->id(), 'b' => 'tags', 'f' => 0], $ctx);
+  }
+
+  /**
+   * Tests generic routes and the front page flag.
+   */
+  public function testRouteAndFront(): void {
+    $this->assertSame(
+      ['t' => 'route', 'k' => 'user.login', 'b' => '', 'f' => 0],
+      $this->context('user.login')->build()
+    );
+    $this->assertSame(1, $this->context('user.login', [], [], TRUE)->build()['f']);
+  }
+
+  /**
+   * Tests signing, verification and decoding.
+   */
+  public function testSigning(): void {
+    $page = $this->context('user.login');
+    $json = $page->encode(['t' => 'route', 'k' => 'user.login', 'b' => '', 'f' => 0]);
+    $this->assertSame('{"t":"route","k":"user.login","b":"","f":0}', $json);
+    $sig = $page->sign($json);
+    $this->assertTrue($page->verify($json, $sig));
+    $this->assertFalse($page->verify(str_replace('login', 'logout', $json), $sig));
+    $this->assertSame(['t' => 'route', 'k' => 'user.login', 'b' => '', 'f' => 0], $page->decode($json));
+    $this->assertNull($page->decode('{"t":"evil"}'));
+    $this->assertNull($page->decode('not json'));
+    $this->assertNull($page->decode('{"t":"node","k":"' . str_repeat('a', 129) . '","b":"","f":0}'));
+    $this->assertNull($page->decode('{"t":"node","k":"1","b":"","f":2}'));
+  }
+
+  /**
+   * Tests attachments on admin and public routes.
+   */
+  public function testAttachments(): void {
+    $service = $this->container->get('cookieless_stats.page_attachments');
+    $this->setCurrentRoute('system.admin', '/admin', TRUE);
+    $attachments = [];
+    $service->attach($attachments);
+    $this->assertArrayNotHasKey('#attached', $attachments);
+
+    $this->setCurrentRoute('user.login', '/some-page');
+    $attachments = [];
+    $service->attach($attachments);
+    $this->assertContains('cookieless_stats/beacon', $attachments['#attached']['library']);
+    $settings = $attachments['#attached']['drupalSettings']['cookielessStats'];
+    $this->assertSame('/cookieless-stats/hit', $settings['endpoint']);
+    $this->assertTrue($settings['dnt']);
+    $this->assertTrue($this->container->get('cookieless_stats.page_context')->verify($settings['ctx'], $settings['sig']));
+    foreach (['route', 'user.roles', 'url.path'] as $context) {
+      $this->assertContains($context, $attachments['#cache']['contexts']);
+    }
+    $this->assertContains('config:cookieless_stats.settings', $attachments['#cache']['tags']);
+
+    // An excluded path is skipped.
+    $this->setCurrentRoute('user.login', '/user/login');
+    $attachments = [];
+    $service->attach($attachments);
+    $this->assertArrayNotHasKey('#attached', $attachments);
+  }
+
+  /**
+   * Tests that an excluded path alias suppresses the beacon.
+   */
+  public function testExcludedAlias(): void {
+    $node = $this->createNode(['type' => 'article']);
+    PathAlias::create(['path' => '/node/' . $node->id(), 'alias' => '/secret', 'langcode' => 'und'])->save();
+    $this->config('cookieless_stats.settings')->set('excluded_paths', '/secret')->save();
+    // The alias prefix list is built from the router.
+    $this->container->get('router.builder')->rebuild();
+    $this->container->get('path_alias.prefix_list')->clear();
+    $this->setCurrentRoute('user.login', '/node/' . $node->id());
+    $attachments = [];
+    $this->container->get('cookieless_stats.page_attachments')->attach($attachments);
+    $this->assertArrayNotHasKey('#attached', $attachments);
+  }
+
+  /**
+   * Tests that excluded roles get no beacon.
+   */
+  public function testExcludedRole(): void {
+    $this->setUpCurrentUser([], [], FALSE);
+    $this->config('cookieless_stats.settings')->set('excluded_roles', ['authenticated'])->save();
+    $this->setCurrentRoute('user.login', '/some-page');
+    $attachments = [];
+    $this->container->get('cookieless_stats.page_attachments')->attach($attachments);
+    $this->assertArrayNotHasKey('#attached', $attachments);
+  }
+
+  /**
+   * Points the current route and path at the given values.
+   */
+  protected function setCurrentRoute(string $name, string $path, bool $admin = FALSE): void {
+    $request = Request::create($path);
+    $request->setSession(new Session(new MockArraySessionStorage()));
+    $request->attributes->set('_route', $name);
+    $request->attributes->set('_route_object', new Route($path, [], [], $admin ? ['_admin_route' => TRUE] : []));
+    $this->container->get('request_stack')->push($request);
+    $this->container->get('path.current')->setPath($path, $request);
+  }
+
+}

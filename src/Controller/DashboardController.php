@@ -1,0 +1,362 @@
+<?php
+
+namespace Drupal\cookieless_stats\Controller;
+
+use Drupal\Component\Datetime\TimeInterface;
+use Drupal\Core\Config\ConfigFactoryInterface;
+use Drupal\Core\Controller\ControllerBase;
+use Drupal\Core\DependencyInjection\ContainerInjectionInterface;
+use Drupal\Core\Url;
+use Drupal\cookieless_stats\ChartBuilder;
+use Drupal\cookieless_stats\LabelResolver;
+use Drupal\cookieless_stats\Range;
+use Drupal\cookieless_stats\Report;
+use Drupal\cookieless_stats\Rollup;
+use Drupal\node\NodeInterface;
+use Symfony\Component\DependencyInjection\ContainerInterface;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
+
+/**
+ * Dashboard, drill-down and node Stats tab.
+ */
+class DashboardController extends ControllerBase implements ContainerInjectionInterface {
+
+  /**
+   * Dimensions that can be drilled into.
+   */
+  const DIMENSIONS = ['page', 'bundle', 'path', 'referrer'];
+
+  /**
+   * Constructs a DashboardController.
+   */
+  public function __construct(
+    protected Report $report,
+    protected ChartBuilder $chart,
+    protected Rollup $rollup,
+    protected LabelResolver $labels,
+    protected TimeInterface $time,
+    ConfigFactoryInterface $configFactory,
+  ) {
+    $this->configFactory = $configFactory;
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public static function create(ContainerInterface $container): static {
+    return new static(
+      $container->get('cookieless_stats.report'),
+      $container->get('cookieless_stats.chart'),
+      $container->get('cookieless_stats.rollup'),
+      $container->get('cookieless_stats.labels'),
+      $container->get('datetime.time'),
+      $container->get('config.factory'),
+    );
+  }
+
+  /**
+   * Site-wide dashboard.
+   */
+  public function overview(Request $request): array {
+    $range = $this->prepare($request);
+    $totals = $this->report->totals($range);
+
+    $sections = [$this->trafficSection($range)];
+    $sections[] = $this->tableSection($this->t('Top pages'), 'page', $this->report->top($range, 'page'), 'pageviews');
+    $sections[] = $this->tableSection($this->t('Landing pages'), 'page', $this->report->landings($range), 'entries');
+    $sections[] = $this->tableSection($this->t('Exit pages'), 'page', $this->report->exits($range), 'exits');
+    $sections[] = $this->tableSection($this->t('Top referrers'), 'referrer', $this->report->top($range, 'referrer'), 'visits');
+    $sections[] = $this->contentSection($this->report->top($range, 'bundle', 20));
+    $sections[] = [
+      'title' => $this->t('Devices'),
+      'content' => $this->chart->hbar($this->report->top($range, 'device'), 'dkey', 'visits', (string) $this->t('Devices')),
+    ];
+    $sections[] = [
+      'title' => $this->t('Browsers'),
+      'content' => $this->chart->hbar($this->report->top($range, 'browser'), 'dkey', 'visits', (string) $this->t('Browsers')),
+    ];
+    $sections[] = [
+      'title' => $this->t('Pageviews by weekday and hour'),
+      'content' => $this->chart->heatmap($this->report->heatmap($range), (string) $this->t('Pageviews by weekday and hour')),
+    ];
+
+    return $this->build($range, $this->report->kpis($range, 'total', '', $totals), $totals, $sections, 'cookieless_stats.dashboard', []);
+  }
+
+  /**
+   * Drill-down of one page, bundle, path or referrer.
+   */
+  public function detail(Request $request, string $dim, string $dkey): array {
+    if (!in_array($dim, self::DIMENSIONS, TRUE)) {
+      throw new NotFoundHttpException();
+    }
+    $range = $this->prepare($request);
+    $build = $this->detailBuild($range, $dim, $dkey, 'cookieless_stats.detail', ['dim' => $dim, 'dkey' => $dkey]);
+    $build['#title'] = $this->t('Stats: @label', ['@label' => $this->labels->label($dim, $dkey)]);
+    return $build;
+  }
+
+  /**
+   * Stats tab of a node.
+   */
+  public function node(Request $request, NodeInterface $node): array {
+    $range = $this->prepare($request);
+    $build = $this->detailBuild($range, 'page', 'node:' . $node->id(), 'cookieless_stats.node', ['node' => $node->id()]);
+    $build['#title'] = $this->t('Stats: @label', ['@label' => $node->label()]);
+    return $build;
+  }
+
+  /**
+   * Resolves the range and rolls up pending days before the first read.
+   */
+  protected function prepare(Request $request): Range {
+    if ($this->rollup->pendingDays()) {
+      $this->rollup->run(5);
+    }
+    $tz = (string) $this->config('system.date')->get('timezone.default') ?: 'UTC';
+    return Range::fromQuery($request->query->all(), $this->time->getRequestTime(), $tz);
+  }
+
+  /**
+   * Builds a filtered report.
+   */
+  protected function detailBuild(Range $range, string $dim, string $dkey, string $route, array $params): array {
+    $totals = $this->report->totals($range, $dim, $dkey);
+    $sections = [$this->trafficSection($range, $dim, $dkey)];
+
+    $sections[] = [
+      'title' => $this->t('Landings and exits'),
+      'content' => [
+        '#type' => 'table',
+        '#header' => [$this->t('Landings'), $this->t('Exits')],
+        '#rows' => [[$totals['entries'], $totals['exits']]],
+      ],
+    ];
+
+    // Page keys of a view start with its id. Node and term pages carry no
+    // bundle, so their keys are looked up from the bundle's entities.
+    $keys = NULL;
+    $prefix = NULL;
+    if ($dim === 'bundle' && str_starts_with($dkey, 'view:')) {
+      $prefix = $dkey . ':';
+    }
+    elseif ($dim === 'bundle') {
+      $keys = $this->bundlePageKeys($dkey);
+    }
+    if ($prefix !== NULL || $keys !== NULL) {
+      $sections[] = $this->tableSection($this->t('Top pages'), 'page', $this->report->top($range, 'page', 10, 'pageviews', $prefix, $keys), 'pageviews');
+      $sections[] = $this->tableSection($this->t('Landing pages'), 'page', $this->report->landings($range, $prefix, $keys), 'entries');
+    }
+    return $this->build($range, $this->report->kpis($range, $dim, $dkey, $totals), $totals, $sections, $route, $params);
+  }
+
+  /**
+   * Returns the page keys of all entities in a node or term bundle.
+   *
+   * @return string[]|null
+   *   The keys, or NULL when the bundle key is of another kind.
+   */
+  protected function bundlePageKeys(string $dkey): ?array {
+    [$type, $bundle] = explode(':', $dkey, 2) + [1 => ''];
+    $map = ['node' => ['node', 'type'], 'term' => ['taxonomy_term', 'vid']];
+    if (!isset($map[$type]) || !$this->entityTypeManager()->hasDefinition($map[$type][0])) {
+      return NULL;
+    }
+    $storage = $this->entityTypeManager()->getStorage($map[$type][0]);
+    $ids = $storage->getQuery()->accessCheck(FALSE)->condition($map[$type][1], $bundle)->execute();
+    return array_map(fn($id) => $type . ':' . $id, array_values($ids));
+  }
+
+  /**
+   * Builds the line chart section.
+   */
+  protected function trafficSection(Range $range, string $dim = 'total', string $dkey = ''): array {
+    $series = $this->report->series($range, $dim, $dkey);
+    $visitors = (string) $this->t('Visitors');
+    $pageviews = (string) $this->t('Pageviews');
+    return [
+      'title' => $this->t('Traffic'),
+      'content' => $this->chart->line(
+        $series['labels'],
+        [$visitors => $series['visitors'], $pageviews => $series['pageviews']],
+        (string) $this->t('Visitors and pageviews'),
+      ),
+    ];
+  }
+
+  /**
+   * Builds a titled table of top rows with inline bars.
+   *
+   * @param string $title
+   *   The section title.
+   * @param string $dim
+   *   The dimension of the rows, for label resolution.
+   * @param array[] $rows
+   *   Rows as returned by Report::top().
+   * @param string $metric
+   *   The metric that is shown as the bar.
+   */
+  protected function tableSection($title, string $dim, array $rows, string $metric): array {
+    $rows = $this->labels->annotate($dim, $rows);
+    $max = max(array_merge([0], array_column($rows, $metric)));
+    $table_rows = [];
+    foreach ($rows as $row) {
+      $cells = [$this->labelCell($row), $row['pageviews'], $row['visitors']];
+      if ($metric !== 'pageviews') {
+        $cells[] = $row[$metric];
+      }
+      $cells[] = $this->barCell($row[$metric], $max);
+      $table_rows[] = $cells;
+    }
+    $header = [$this->t('Name'), $this->t('Pageviews'), $this->t('Visitors')];
+    if ($metric !== 'pageviews') {
+      $header[] = $this->metricTitle($metric);
+    }
+    $header[] = '';
+    return [
+      'title' => $title,
+      'content' => [
+        '#type' => 'table',
+        '#header' => $header,
+        '#rows' => $table_rows,
+        '#empty' => $this->t('No data'),
+      ],
+    ];
+  }
+
+  /**
+   * Builds the content breakdown with links to the drill-down.
+   */
+  protected function contentSection(array $rows): array {
+    $rows = $this->labels->annotate('bundle', $rows);
+    $table_rows = [];
+    foreach ($rows as $row) {
+      $url = Url::fromRoute('cookieless_stats.detail', ['dim' => 'bundle', 'dkey' => $row['dkey']]);
+      $table_rows[] = [
+        ['data' => ['#type' => 'link', '#title' => $row['label'], '#url' => $url]],
+        $row['pageviews'],
+        $row['visitors'],
+        $row['entries'],
+      ];
+    }
+    return [
+      'title' => $this->t('Content'),
+      'content' => [
+        '#type' => 'table',
+        '#header' => [$this->t('Name'), $this->t('Pageviews'), $this->t('Visitors'), $this->t('Landings')],
+        '#rows' => $table_rows,
+        '#empty' => $this->t('No data'),
+      ],
+    ];
+  }
+
+  /**
+   * Returns the column title of a metric.
+   */
+  protected function metricTitle(string $metric) {
+    return match ($metric) {
+      'entries' => $this->t('Landings'),
+      'exits' => $this->t('Exits'),
+      'visits' => $this->t('Visits'),
+      default => $this->t('Pageviews'),
+    };
+  }
+
+  /**
+   * Builds the label cell of a row: a link when it has a URL.
+   */
+  protected function labelCell(array $row): array|string {
+    if ($row['url'] instanceof Url) {
+      return ['data' => ['#type' => 'link', '#title' => $row['label'], '#url' => $row['url']]];
+    }
+    return $row['label'];
+  }
+
+  /**
+   * Builds an inline bar cell.
+   */
+  protected function barCell(int $value, int $max): array {
+    return [
+      'class' => ['cls-bar-cell'],
+      'data' => [
+        '#type' => 'inline_template',
+        '#template' => '<span class="cls-inline-bar" style="width: {{ pct }}%" aria-hidden="true"></span>',
+        '#context' => ['pct' => $max > 0 ? (int) round($value / $max * 100) : 0],
+      ],
+    ];
+  }
+
+  /**
+   * Assembles the page.
+   */
+  protected function build(Range $range, array $kpis, array $totals, array $sections, string $route, array $params): array {
+    $tiles = [];
+    $labels = [
+      'visitors' => $this->t('Visitors'),
+      'visits' => $this->t('Visits'),
+      'pageviews' => $this->t('Pageviews'),
+      'pages_per_visit' => $this->t('Pages/visit'),
+    ];
+    foreach ($labels as $key => $label) {
+      $change = $kpis[$key]['change'];
+      $tiles[] = [
+        'label' => $label,
+        'value' => $kpis[$key]['value'],
+        'change' => $change === NULL ? $this->t('n/a') : sprintf('%+.1f%%', $change),
+        'change_class' => $change === NULL || $change == 0 ? '' : ($change > 0 ? 'is-up' : 'is-down'),
+        'description' => $key === 'visitors' ? $this->t('Sum of daily unique visitors (visitor-days).') : '',
+      ];
+    }
+    return [
+      '#theme' => 'cookieless_stats_dashboard',
+      '#picker' => $this->picker($range, $route, $params),
+      '#kpis' => $tiles,
+      '#kpi_help' => $this->t('Visitors = sum of daily unique visitors (visitor-days); the same person on two days counts twice.'),
+      '#empty' => $totals['pageviews'] === 0,
+      '#sections' => $sections,
+      '#attached' => ['library' => ['cookieless_stats/dashboard']],
+      '#cache' => ['max-age' => 0],
+    ];
+  }
+
+  /**
+   * Builds the range picker: preset links and a from/to GET form.
+   */
+  protected function picker(Range $range, string $route, array $params): array {
+    $links = [];
+    foreach (array_keys(Range::PRESETS) as $preset) {
+      $links[] = [
+        '#type' => 'link',
+        '#title' => $preset,
+        '#url' => Url::fromRoute($route, $params, ['query' => ['range' => $preset]]),
+      ];
+    }
+    return [
+      '#type' => 'container',
+      '#attributes' => ['class' => ['cls-picker']],
+      'presets' => ['#theme' => 'item_list', '#items' => $links],
+      'custom' => [
+        '#type' => 'inline_template',
+        '#template' => '<form method="get" action="{{ action }}"><label>{{ from_label }} <input type="date" name="from" value="{{ from }}" required></label> <label>{{ to_label }} <input type="date" name="to" value="{{ to }}" required></label> <input type="submit" class="button" value="{{ apply }}"></form>',
+        '#context' => [
+          'action' => Url::fromRoute($route, $params)->toString(),
+          'from_label' => $this->t('From'),
+          'to_label' => $this->t('To'),
+          'apply' => $this->t('Apply'),
+          'from' => $this->isoDate($range->from),
+          'to' => $this->isoDate($range->to),
+        ],
+      ],
+    ];
+  }
+
+  /**
+   * Formats a YYYYMMDD day as Y-m-d.
+   */
+  protected function isoDate(int $day): string {
+    $text = sprintf('%08d', $day);
+    return substr($text, 0, 4) . '-' . substr($text, 4, 2) . '-' . substr($text, 6, 2);
+  }
+
+}

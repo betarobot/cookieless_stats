@@ -1,0 +1,9 @@
+{
+    "name": "drupal/cookieless_stats",
+    "description": "Privacy-friendly traffic statistics without cookies, client-side storage, stored IP addresses or external services.",
+    "type": "drupal-module",
+    "license": "GPL-2.0-or-later",
+    "require": {
+        "drupal/core": "^10.3 || ^11"
+    }
+}

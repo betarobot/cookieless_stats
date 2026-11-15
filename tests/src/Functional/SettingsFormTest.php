@@ -1,0 +1,132 @@
+<?php
+
+namespace Drupal\Tests\cookieless_stats\Functional;
+
+use Drupal\Tests\BrowserTestBase;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+
+/**
+ * Tests the settings form and the purge confirm form.
+ *
+ * @group cookieless_stats
+ */
+#[RunTestsInSeparateProcesses]
+class SettingsFormTest extends BrowserTestBase {
+
+  const SETTINGS = '/admin/config/system/cookieless-stats';
+
+  /**
+   * {@inheritdoc}
+   */
+  protected static $modules = ['cookieless_stats', 'node'];
+
+  /**
+   * {@inheritdoc}
+   */
+  protected $defaultTheme = 'stark';
+
+  /**
+   * Non-admins cannot reach either form.
+   */
+  public function testAccessDenied(): void {
+    $this->drupalLogin($this->drupalCreateUser(['view cookieless stats']));
+    $this->drupalGet(self::SETTINGS);
+    $this->assertSession()->statusCodeEquals(403);
+    $this->drupalGet(self::SETTINGS . '/purge');
+    $this->assertSession()->statusCodeEquals(403);
+  }
+
+  /**
+   * Out-of-range values are rejected.
+   */
+  public function testValidation(): void {
+    $this->drupalLogin($this->drupalCreateUser(['administer cookieless stats']));
+    $this->drupalGet(self::SETTINGS);
+    $this->submitForm(['raw_retention_days' => 0], 'Save configuration');
+    $this->assertSession()->pageTextNotContains('The configuration options have been saved.');
+    $this->assertSession()->elementExists('css', '.messages--error, [role="alert"]');
+    $this->assertSame(2, $this->config('cookieless_stats.settings')->get('raw_retention_days'));
+  }
+
+  /**
+   * The daily totals retention must be 0 or longer than the raw retention.
+   */
+  public function testRetentionOrdering(): void {
+    $this->drupalLogin($this->drupalCreateUser(['administer cookieless stats']));
+    foreach ([3, 5] as $aggregate) {
+      $this->drupalGet(self::SETTINGS);
+      $this->submitForm(['raw_retention_days' => 5, 'aggregate_retention_days' => $aggregate], 'Save configuration');
+      $this->assertSession()->pageTextContains('Daily totals retention must be 0 or longer than the raw data retention.');
+      $this->assertSame(0, $this->config('cookieless_stats.settings')->get('aggregate_retention_days'));
+    }
+    foreach ([0, 6] as $aggregate) {
+      $this->drupalGet(self::SETTINGS);
+      $this->submitForm(['raw_retention_days' => 5, 'aggregate_retention_days' => $aggregate], 'Save configuration');
+      $this->assertSession()->pageTextContains('The configuration options have been saved.');
+      $this->assertSame($aggregate, $this->config('cookieless_stats.settings')->get('aggregate_retention_days'));
+    }
+  }
+
+  /**
+   * Valid values are saved and normalised.
+   */
+  public function testSave(): void {
+    $this->drupalCreateRole(['access content'], 'editor', 'Editor');
+    $this->drupalCreateRole(['access content'], 'administrator', 'Administrator');
+    $this->config('cookieless_stats.settings')->set('excluded_roles', ['administrator'])->save();
+    $this->drupalLogin($this->drupalCreateUser(['administer cookieless stats']));
+    $this->drupalGet(self::SETTINGS);
+    $this->assertSession()->pageTextContains('What is stored');
+    $this->assertSession()->linkExists('Purge all data');
+    $this->submitForm([
+      'excluded_roles[editor]' => TRUE,
+      'excluded_roles[administrator]' => FALSE,
+      'excluded_paths' => "/foo/*\n/bar",
+      'honor_gpc_dnt' => FALSE,
+      'bot_patterns' => " Bot \n\n  crawl\n",
+      'visit_timeout' => 45,
+      'raw_retention_days' => 7,
+      'aggregate_retention_days' => 365,
+      'flood_limit' => 50,
+      'flood_window' => 300,
+    ], 'Save configuration');
+    $this->assertSession()->pageTextContains('The configuration options have been saved.');
+    $config = $this->config('cookieless_stats.settings');
+    $this->assertSame(['editor'], $config->get('excluded_roles'));
+    $this->assertSame("/foo/*\n/bar", $config->get('excluded_paths'));
+    $this->assertFalse($config->get('honor_gpc_dnt'));
+    $this->assertSame(['Bot', 'crawl'], $config->get('bot_patterns'));
+    $this->assertSame(45, $config->get('visit_timeout'));
+    $this->assertSame(7, $config->get('raw_retention_days'));
+    $this->assertSame(365, $config->get('aggregate_retention_days'));
+    $this->assertSame(50, $config->get('flood_limit'));
+    $this->assertSame(300, $config->get('flood_window'));
+  }
+
+  /**
+   * Purging empties the tables and deletes state.
+   */
+  public function testPurge(): void {
+    $db = \Drupal::database();
+    $db->insert('cookieless_stats_hit')->fields(['ts' => 1, 'day' => 20261115])->execute();
+    $db->insert('cookieless_stats_visit')->fields(['day' => 20261115])->execute();
+    $db->insert('cookieless_stats_daily')->fields(['day' => 20261115, 'dim' => 'page', 'dkey' => 'x'])->execute();
+    $db->insert('cookieless_stats_node')->fields(['nid' => 5])->execute();
+    \Drupal::service('cookieless_stats.salt')->current();
+    \Drupal::state()->set('cookieless_stats.last_error', 'boom');
+
+    $this->drupalLogin($this->drupalCreateUser(['administer cookieless stats']));
+    $this->drupalGet(self::SETTINGS . '/purge');
+    $this->assertSession()->pageTextContains('Purge all statistics data?');
+    $this->submitForm([], 'Purge all data');
+
+    $this->assertSession()->addressEquals(self::SETTINGS);
+    $this->assertSession()->pageTextContains('All statistics data has been purged.');
+    foreach (['hit', 'visit', 'daily', 'node'] as $table) {
+      $this->assertSame(0, (int) $db->query("SELECT COUNT(*) FROM {cookieless_stats_$table}")->fetchField(), $table);
+    }
+    $this->assertNull(\Drupal::state()->get('cookieless_stats.salt'));
+    $this->assertNull(\Drupal::state()->get('cookieless_stats.last_error'));
+  }
+
+}

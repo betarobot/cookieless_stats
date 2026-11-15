@@ -1,0 +1,8 @@
+view cookieless stats:
+  title: 'View cookieless stats'
+  description: 'View the traffic dashboard, drill-down reports and the node Stats tab.'
+
+administer cookieless stats:
+  title: 'Administer cookieless stats'
+  description: 'Change tracking settings and purge collected data.'
+  restrict access: true

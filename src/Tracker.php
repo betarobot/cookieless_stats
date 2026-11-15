@@ -1,0 +1,218 @@
+<?php
+
+namespace Drupal\cookieless_stats;
+
+use Drupal\Component\Datetime\TimeInterface;
+use Drupal\Core\Config\ConfigFactoryInterface;
+use Drupal\Core\Database\Connection;
+use Drupal\Core\Flood\FloodInterface;
+use Drupal\Core\Path\PathMatcherInterface;
+use Drupal\Core\Session\AccountInterface;
+use Drupal\path_alias\AliasManagerInterface;
+use Symfony\Component\HttpFoundation\Request;
+
+/**
+ * Validates a beacon request and records the hit.
+ */
+class Tracker {
+
+  /**
+   * Largest accepted request body, in bytes.
+   */
+  const MAX_BODY = 4096;
+
+  /**
+   * The per-IP flood limit as a multiple of the per-visitor limit.
+   */
+  const IP_FLOOD_FACTOR = 5;
+
+  /**
+   * Constructs a Tracker.
+   */
+  public function __construct(
+    protected Connection $database,
+    protected ConfigFactoryInterface $configFactory,
+    protected VisitorHasher $hasher,
+    protected PageContext $pageContext,
+    protected VisitResolver $visitResolver,
+    protected FloodInterface $flood,
+    protected AccountInterface $currentUser,
+    protected TimeInterface $time,
+    protected PathMatcherInterface $pathMatcher,
+    protected ?AliasManagerInterface $aliasManager = NULL,
+  ) {}
+
+  /**
+   * Records the hit described by a beacon request.
+   *
+   * @return bool
+   *   TRUE when a row was written.
+   */
+  public function record(Request $request): bool {
+    // Reject a declared oversized body before reading it.
+    if ((int) $request->headers->get('Content-Length', '0') > self::MAX_BODY) {
+      return FALSE;
+    }
+    if ($this->configFactory->get('cookieless_stats.settings')->get('honor_gpc_dnt')
+      && ($request->headers->get('Sec-GPC') === '1' || $request->headers->get('DNT') === '1')) {
+      return FALSE;
+    }
+    $body = $request->getContent();
+    if (!is_string($body) || strlen($body) > self::MAX_BODY) {
+      return FALSE;
+    }
+    $data = json_decode($body, TRUE);
+    if (!is_array($data)) {
+      return FALSE;
+    }
+    $p = $data['p'] ?? NULL;
+    $ctx_json = $data['c'] ?? NULL;
+    $sig = $data['s'] ?? NULL;
+    $r = $data['r'] ?? '';
+    if (!is_string($p) || !str_starts_with($p, '/') || !is_string($ctx_json) || !is_string($sig) || !is_string($r)) {
+      return FALSE;
+    }
+    if (!$this->pageContext->verify($ctx_json, $sig)) {
+      return FALSE;
+    }
+    $ctx = $this->pageContext->decode($ctx_json);
+    if ($ctx === NULL) {
+      return FALSE;
+    }
+
+    $config = $this->configFactory->get('cookieless_stats.settings');
+    $ua = (string) $request->headers->get('User-Agent', '');
+    if (UserAgent::isBot($ua, (array) $config->get('bot_patterns'))) {
+      return FALSE;
+    }
+    if (array_intersect($this->currentUser->getRoles(), (array) $config->get('excluded_roles'))) {
+      return FALSE;
+    }
+    $path = self::normalizePath($p);
+    if ($path === '') {
+      return FALSE;
+    }
+    if ($this->isExcludedPath($path, (string) $config->get('excluded_paths'))) {
+      return FALSE;
+    }
+
+    $visitor = $this->hasher->hash($request);
+    $limit = (int) $config->get('flood_limit');
+    $window = (int) $config->get('flood_window');
+    if (!$this->flood->isAllowed('cookieless_stats.hit', $limit, $window, $visitor)) {
+      return FALSE;
+    }
+    // Many visitor hashes behind one IP (forged user agents) are limited by a
+    // second check. The identifier is a salted hash, never the raw IP.
+    $ip = $this->hasher->hashIp($request);
+    if (!$this->flood->isAllowed('cookieless_stats.hit_ip', $limit * self::IP_FLOOD_FACTOR, $window, $ip)) {
+      return FALSE;
+    }
+    $this->flood->register('cookieless_stats.hit', $window, $visitor);
+    $this->flood->register('cookieless_stats.hit_ip', $window, $ip);
+
+    $now = $this->time->getRequestTime();
+    $tz = (string) $this->configFactory->get('system.date')->get('timezone.default') ?: 'UTC';
+    $day = Range::dayOf($now, $tz);
+    $hour = (int) (new \DateTimeImmutable('@' . $now))->setTimezone(new \DateTimeZone($tz))->format('G');
+
+    [$ref_host, $ref_path] = $this->parseReferrer($r, $request->getHost());
+    $device = UserAgent::device($ua);
+    $browser = UserAgent::browser($ua);
+    $visit = $this->visitResolver->resolve($visitor, $day, $now, $path, $ref_path, $ref_host, $ctx, $device, $browser);
+
+    $this->database->insert('cookieless_stats_hit')->fields([
+      'ts' => $now,
+      'day' => $day,
+      'hour' => $hour,
+      'visitor' => $visitor,
+      'vid' => $visit['vid'],
+      'path' => $path,
+      'type' => $ctx['t'],
+      'pkey' => $ctx['k'],
+      'bundle' => $ctx['b'],
+      'front' => $ctx['f'],
+      'referrer_host' => $ref_host,
+      'device' => $device,
+      'browser' => $browser,
+      'is_entry' => $visit['is_entry'] ? 1 : 0,
+    ])->execute();
+
+    if ($ctx['t'] === 'node' && ctype_digit($ctx['k'])) {
+      $this->database->merge('cookieless_stats_node')
+        ->key('nid', (int) $ctx['k'])
+        ->fields(['last_viewed' => $now])
+        ->insertFields(['nid' => (int) $ctx['k'], 'total_views' => 1, 'last_viewed' => $now])
+        ->expression('total_views', 'total_views + 1')
+        ->execute();
+    }
+    return TRUE;
+  }
+
+  /**
+   * Normalises a path: decoded, no query or fragment, lowercase, no slash.
+   *
+   * @return string
+   *   The path, or '' when the decoded path is not valid UTF-8.
+   */
+  public static function normalizePath(string $p): string {
+    $p = preg_split('/[?#]/', $p, 2)[0];
+    $p = rawurldecode($p);
+    if (!mb_check_encoding($p, 'UTF-8')) {
+      return '';
+    }
+    $p = mb_strtolower($p);
+    $p = preg_replace('#/{2,}#', '/', $p);
+    if ($p !== '/') {
+      $p = rtrim($p, '/');
+    }
+    if ($p === '') {
+      $p = '/';
+    }
+    return mb_substr($p, 0, 255);
+  }
+
+  /**
+   * Checks the path, and its system path, against the excluded paths.
+   */
+  protected function isExcludedPath(string $path, string $patterns): bool {
+    if ($patterns === '') {
+      return FALSE;
+    }
+    if ($this->pathMatcher->matchPath($path, $patterns)) {
+      return TRUE;
+    }
+    return $this->aliasManager && $this->pathMatcher->matchPath($this->aliasManager->getPathByAlias($path), $patterns);
+  }
+
+  /**
+   * Splits a referrer URL into host and internal path.
+   *
+   * @return string[]
+   *   The referrer host ('' for direct, '(internal)' for the same site) and
+   *   the internal referrer path ('' unless internal).
+   */
+  protected function parseReferrer(string $referrer, string $site_host): array {
+    if ($referrer === '' || !mb_check_encoding($referrer, 'UTF-8')) {
+      return ['', ''];
+    }
+    $parts = parse_url($referrer);
+    $host = is_array($parts) ? ($parts['host'] ?? '') : '';
+    if ($host === '') {
+      return ['', ''];
+    }
+    $host = self::stripWww(mb_strtolower($host));
+    if ($host === self::stripWww(mb_strtolower($site_host))) {
+      return ['(internal)', self::normalizePath($parts['path'] ?? '/')];
+    }
+    return [mb_substr($host, 0, 255), ''];
+  }
+
+  /**
+   * Removes a leading "www." from a host.
+   */
+  protected static function stripWww(string $host): string {
+    return str_starts_with($host, 'www.') ? substr($host, 4) : $host;
+  }
+
+}

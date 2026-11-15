@@ -1,0 +1,375 @@
+<?php
+
+namespace Drupal\Tests\cookieless_stats\Kernel;
+
+use Drupal\Core\DependencyInjection\ContainerBuilder;
+use Drupal\KernelTests\KernelTestBase;
+use Drupal\cookieless_stats\Aggregator;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use Symfony\Component\HttpFoundation\Request;
+
+/**
+ * Tests aggregation, node counters, pruning and the rollup budget.
+ *
+ * @group cookieless_stats
+ */
+#[RunTestsInSeparateProcesses]
+class RollupTest extends KernelTestBase {
+
+  /**
+   * A desktop Chrome user agent.
+   */
+  const DESKTOP = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+
+  /**
+   * A mobile Safari user agent.
+   */
+  const MOBILE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
+
+  /**
+   * Seed day start: 2026-03-10 12:00:00 UTC (14:00 in Riga).
+   */
+  const T0 = 1773144000;
+
+  /**
+   * The seeded day.
+   */
+  const DAY = 20260310;
+
+  /**
+   * {@inheritdoc}
+   */
+  protected static $modules = ['cookieless_stats', 'node', 'user', 'system'];
+
+  /**
+   * {@inheritdoc}
+   */
+  public function register(ContainerBuilder $container): void {
+    parent::register($container);
+    $container->register('datetime.time', TestTime::class);
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  protected function setUp(): void {
+    parent::setUp();
+    $this->installSchema('cookieless_stats', [
+      'cookieless_stats_hit',
+      'cookieless_stats_visit',
+      'cookieless_stats_daily',
+      'cookieless_stats_node',
+    ]);
+    $this->installConfig(['cookieless_stats', 'system']);
+    $this->config('system.date')->set('timezone.default', 'Europe/Riga')->save();
+    $this->setNow(self::T0);
+  }
+
+  /**
+   * Sets the mock time.
+   */
+  protected function setNow(int $ts): void {
+    $this->container->get('datetime.time')->now = $ts;
+  }
+
+  /**
+   * Records one hit.
+   */
+  protected function hit(int $ts, string $ip, string $ua, string $path, array $ctx, string $ref = ''): void {
+    $this->setNow($ts);
+    $page = $this->container->get('cookieless_stats.page_context');
+    $c = $page->encode($ctx);
+    $request = Request::create('http://example.com/cookieless-stats/hit', 'POST', [], [], [], [
+      'HTTP_USER_AGENT' => $ua,
+      'REMOTE_ADDR' => $ip,
+      'CONTENT_TYPE' => 'application/json',
+    ], json_encode(['p' => $path, 'r' => $ref, 'c' => $c, 's' => $page->sign($c)]));
+    $this->assertTrue($this->container->get('cookieless_stats.tracker')->record($request), $path);
+  }
+
+  /**
+   * Seeds the seeded day: 2 visitors, 3 visits, 5 hits.
+   *
+   * Visitor A (desktop): visit 1 google.com -> /blog -> /a1; visit 2 direct
+   * /contact. Visitor B (mobile): visit 3 bing.com -> /tags/x -> /a1.
+   */
+  protected function seed(): void {
+    $a = '203.0.113.1';
+    $b = '203.0.113.2';
+    $node = ['t' => 'node', 'k' => '12', 'b' => 'article', 'f' => 0];
+    $this->hit(self::T0, $a, self::DESKTOP, '/blog', ['t' => 'view', 'k' => 'blog:page_1', 'b' => 'blog', 'f' => 0], 'https://www.google.com/search?q=x');
+    $this->hit(self::T0 + 60, $a, self::DESKTOP, '/a1', $node, 'http://example.com/blog');
+    $route = ['t' => 'route', 'k' => 'contact.form', 'b' => '', 'f' => 0];
+    $this->hit(self::T0 + 3600, $a, self::DESKTOP, '/contact', $route);
+    $this->hit(self::T0 + 600, $b, self::MOBILE, '/tags/x', ['t' => 'term', 'k' => '4', 'b' => 'tags', 'f' => 0], 'https://bing.com/');
+    $this->hit(self::T0 + 660, $b, self::MOBILE, '/a1', $node, 'http://example.com/tags/x');
+  }
+
+  /**
+   * Moves the clock to the day after the seeded day.
+   */
+  protected function tomorrow(int $days = 1): void {
+    $this->setNow(self::T0 + $days * 86400);
+  }
+
+  /**
+   * Returns daily rows keyed by "dim:dkey" for a day.
+   */
+  protected function daily(int $day = self::DAY): array {
+    $rows = [];
+    $result = $this->container->get('database')->select('cookieless_stats_daily', 'd')
+      ->fields('d')->condition('day', $day)->orderBy('dim')->orderBy('dkey')->execute();
+    foreach ($result as $row) {
+      $rows[$row->dim . ':' . $row->dkey] = [
+        (int) $row->pageviews,
+        (int) $row->visitors,
+        (int) $row->visits,
+        (int) $row->entries,
+        (int) $row->exits,
+      ];
+    }
+    return $rows;
+  }
+
+  /**
+   * Counts rows of a table.
+   */
+  protected function rows(string $table): int {
+    return (int) $this->container->get('database')->select($table)->countQuery()->execute()->fetchField();
+  }
+
+  /**
+   * Path and referrer dimensions are capped, the rest summed in (other).
+   */
+  public function testDimensionCap(): void {
+    $db = $this->container->get('database');
+    $cap = Aggregator::DIM_LIMIT;
+    $extra = 6;
+    $hit = $db->insert('cookieless_stats_hit')->fields([
+      'ts', 'day', 'hour', 'visitor', 'vid', 'path', 'type', 'pkey', 'is_entry',
+    ]);
+    $visit = $db->insert('cookieless_stats_visit')->fields([
+      'day', 'visitor', 'referrer_host', 'device', 'browser', 'pageviews',
+    ]);
+    for ($i = 0; $i < $cap + $extra; $i++) {
+      $hit->values([self::T0, self::DAY, 12, str_repeat('a', 32), $i + 1, sprintf('/p%04d', $i), 'route', 'r', 1]);
+      $visit->values([self::DAY, str_repeat('a', 32), sprintf('h%04d.example', $i), 'desktop', 'Chrome', 1]);
+    }
+    // A late-sorting path and host that are nevertheless the busiest.
+    for ($j = 0; $j < 3; $j++) {
+      $hit->values([self::T0, self::DAY, 12, str_repeat('b', 32), 5000 + $j, '/zzz-heavy', 'route', 'r', 1]);
+      $visit->values([self::DAY, str_repeat('b', 32), 'zzz-heavy.example', 'desktop', 'Chrome', 1]);
+    }
+    $hit->execute();
+    $visit->execute();
+
+    $rows = [];
+    foreach ($this->container->get('cookieless_stats.aggregator')->computeDay(self::DAY) as $row) {
+      $rows[$row['dim']][$row['dkey']] = $row;
+    }
+    foreach (['path' => '/zzz-heavy', 'referrer' => 'zzz-heavy.example'] as $dim => $heavy) {
+      $this->assertCount($cap + 1, $rows[$dim], $dim);
+      $this->assertArrayHasKey($heavy, $rows[$dim]);
+      $this->assertArrayHasKey('(other)', $rows[$dim]);
+    }
+    // The cap keeps 999 of the 1006 uniform keys plus the heavy one.
+    $this->assertSame($extra + 1, $rows['path']['(other)']['pageviews']);
+    $this->assertSame($extra + 1, $rows['referrer']['(other)']['visits']);
+    // Totals stay exact.
+    $this->assertSame($cap + $extra + 3, $rows['total']['']['pageviews']);
+    // Other dimensions are not capped.
+    $this->assertArrayNotHasKey('(other)', $rows['device']);
+  }
+
+  /**
+   * Tests exact computeDay numbers.
+   */
+  public function testComputeDay(): void {
+    $this->seed();
+    $this->assertSame(3, $this->rows('cookieless_stats_visit'));
+    $rows = [];
+    foreach ($this->container->get('cookieless_stats.aggregator')->computeDay(self::DAY) as $row) {
+      $rows[$row['dim'] . ':' . $row['dkey']] = [
+        $row['pageviews'],
+        $row['visitors'],
+        $row['visits'],
+        $row['entries'],
+        $row['exits'],
+      ];
+    }
+    // Order: pageviews, visitors, visits, entries, exits.
+    $this->assertSame([5, 2, 3, 3, 3], $rows['total:']);
+    $this->assertSame([1, 1, 1, 1, 0], $rows['page:view:blog:page_1']);
+    $this->assertSame([2, 2, 2, 0, 2], $rows['page:node:12']);
+    $this->assertSame([1, 1, 1, 1, 1], $rows['page:route:contact.form']);
+    $this->assertSame([2, 2, 2, 0, 2], $rows['bundle:node:article']);
+    $this->assertSame([1, 1, 1, 1, 0], $rows['bundle:view:blog']);
+    $this->assertSame([1, 1, 1, 1, 0], $rows['bundle:term:tags']);
+    $this->assertArrayNotHasKey('bundle:route:', $rows);
+    $this->assertSame([2, 2, 2, 0, 2], $rows['path:/a1']);
+    $this->assertSame([2, 1, 1, 1, 0], $rows['referrer:google.com']);
+    $this->assertSame([2, 1, 1, 1, 0], $rows['referrer:bing.com']);
+    $this->assertSame([1, 1, 1, 1, 0], $rows['referrer:(direct)']);
+    $this->assertArrayNotHasKey('referrer:(internal)', $rows);
+    $this->assertSame(2, $rows['device:desktop'][2]);
+    $this->assertSame(1, $rows['device:mobile'][2]);
+    $this->assertSame(2, $rows['browser:Chrome'][2]);
+    $this->assertSame(1, $rows['browser:Safari'][2]);
+    $this->assertSame([4, 0, 0, 0, 0], $rows['hour:14']);
+    $this->assertSame([1, 0, 0, 0, 0], $rows['hour:15']);
+
+    $exits = 0;
+    foreach ($rows as $key => $values) {
+      if (str_starts_with($key, 'path:')) {
+        $exits += $values[4];
+      }
+    }
+    $this->assertSame($rows['total:'][2], $exits, 'Exit count equals visit count.');
+  }
+
+  /**
+   * Hits sharing a timestamp: the highest hid is the exit.
+   */
+  public function testExitTieBreak(): void {
+    $ip = '203.0.113.1';
+    $this->hit(self::T0, $ip, self::DESKTOP, '/one', ['t' => 'route', 'k' => 'r.one', 'b' => '', 'f' => 0]);
+    $this->hit(self::T0, $ip, self::DESKTOP, '/one', ['t' => 'route', 'k' => 'r.two', 'b' => '', 'f' => 0]);
+    $rows = [];
+    foreach ($this->container->get('cookieless_stats.aggregator')->computeDay(self::DAY) as $row) {
+      $rows[$row['dim'] . ':' . $row['dkey']] = $row['exits'];
+    }
+    $this->assertSame(0, $rows['page:route:r.one']);
+    $this->assertSame(1, $rows['page:route:r.two']);
+  }
+
+  /**
+   * Only past days without a daily total are pending; today is never rolled.
+   */
+  public function testPendingDays(): void {
+    $this->seed();
+    $this->assertSame([], $this->container->get('cookieless_stats.rollup')->pendingDays());
+    $this->tomorrow();
+    $this->assertSame([self::DAY], $this->container->get('cookieless_stats.rollup')->pendingDays());
+    $this->container->get('cookieless_stats.rollup')->run();
+    $this->assertSame([], $this->container->get('cookieless_stats.rollup')->pendingDays());
+  }
+
+  /**
+   * Tests that running twice yields identical daily rows.
+   *
+   * Pins RF 5.
+   */
+  public function testRunIsIdempotent(): void {
+    $this->seed();
+    $this->tomorrow();
+    $rollup = $this->container->get('cookieless_stats.rollup');
+    $this->assertSame(1, $rollup->run());
+    $first = $this->daily();
+    $this->assertNotEmpty($first);
+    $this->assertSame(0, $rollup->run());
+    $rollup->rollupDay(self::DAY);
+    $this->assertSame($first, $this->daily());
+  }
+
+  /**
+   * Raw rows are kept until retention passes, and only if rolled up.
+   */
+  public function testPrune(): void {
+    $this->config('cookieless_stats.settings')->set('raw_retention_days', 2)->save();
+    $this->seed();
+    $rollup = $this->container->get('cookieless_stats.rollup');
+
+    // Not rolled up: never pruned, however old.
+    $this->tomorrow(10);
+    $rollup->prune();
+    $this->assertSame(5, $this->rows('cookieless_stats_hit'));
+    $this->assertSame(3, $this->rows('cookieless_stats_visit'));
+
+    // Rolled up, but within retention: kept.
+    $this->tomorrow();
+    $rollup->run();
+    $rollup->prune();
+    $this->assertSame(5, $this->rows('cookieless_stats_hit'));
+
+    // Retention passed: raw rows go, daily stays.
+    $this->tomorrow(2);
+    $rollup->prune();
+    $this->assertSame(0, $this->rows('cookieless_stats_hit'));
+    $this->assertSame(0, $this->rows('cookieless_stats_visit'));
+    $this->assertNotEmpty($this->daily());
+    $this->assertSame([], $rollup->pendingDays());
+  }
+
+  /**
+   * Daily rows older than the aggregate retention are deleted.
+   */
+  public function testAggregateRetention(): void {
+    $this->seed();
+    $this->tomorrow();
+    $rollup = $this->container->get('cookieless_stats.rollup');
+    $rollup->run();
+    $this->tomorrow(5);
+    $rollup->prune();
+    $this->assertNotEmpty($this->daily(), 'Kept forever by default.');
+    $this->config('cookieless_stats.settings')->set('aggregate_retention_days', 3)->save();
+    $rollup->prune();
+    $this->assertSame([], $this->daily());
+  }
+
+  /**
+   * A tiny budget still rolls one day; maxDays caps the count.
+   */
+  public function testBudget(): void {
+    $node = ['t' => 'node', 'k' => '12', 'b' => 'article', 'f' => 0];
+    foreach ([0, 1, 2] as $i) {
+      $this->hit(self::T0 + $i * 86400, '203.0.113.1', self::DESKTOP, '/a1', $node);
+    }
+    $this->setNow(self::T0 + 5 * 86400);
+    $rollup = $this->container->get('cookieless_stats.rollup');
+    $this->assertCount(3, $rollup->pendingDays());
+    $this->assertSame(1, $rollup->run(0, 1));
+    $this->assertSame([20260311, 20260312], $rollup->pendingDays());
+    $this->assertSame(1, $rollup->run(0, 31));
+    $this->assertSame(1, $rollup->run(0, 31));
+    $this->assertSame(0, $rollup->run(0, 31));
+    $this->assertSame([], $rollup->pendingDays());
+  }
+
+  /**
+   * Node windows: 7 days include today and exclude the eighth day back.
+   */
+  public function testRefreshNodeCounters(): void {
+    $node = ['t' => 'node', 'k' => '12', 'b' => 'article', 'f' => 0];
+    // Today is T0 + 10 days (2026-03-20).
+    $today = self::T0 + 10 * 86400;
+    $day = 86400;
+    $this->hit($today - 30 * $day, '203.0.113.1', self::DESKTOP, '/a1', $node);
+    $this->hit($today - 29 * $day, '203.0.113.1', self::DESKTOP, '/a1', $node);
+    $this->hit($today - 7 * $day, '203.0.113.1', self::DESKTOP, '/a1', $node);
+    $this->hit($today - 6 * $day, '203.0.113.1', self::DESKTOP, '/a1', $node);
+    $this->hit($today - 6 * $day, '203.0.113.2', self::DESKTOP, '/a1', $node);
+    $this->hit($today - $day, '203.0.113.2', self::DESKTOP, '/a1', $node);
+    $this->hit($today, '203.0.113.3', self::DESKTOP, '/a1', $node);
+    $this->setNow($today);
+    $rollup = $this->container->get('cookieless_stats.rollup');
+    $rollup->run();
+
+    $cache = $this->container->get('cache.default');
+    $cache->set('node12', 1, -1, ['cookieless_stats:node:12']);
+    $rollup->refreshNodeCounters();
+    $row = $this->container->get('database')->select('cookieless_stats_node', 'n')
+      ->fields('n')->condition('nid', 12)->execute()->fetchObject();
+    // 7 days are today and the six before it: day -7 is excluded.
+    $this->assertSame(4, (int) $row->views_7d);
+    // 30 days are today and the 29 before it: day -30 is excluded.
+    $this->assertSame(6, (int) $row->views_30d);
+    $this->assertSame(6, (int) $row->visitors_30d);
+    $this->assertSame(7, (int) $row->total_views);
+    $this->assertFalse($cache->get('node12'), 'Changed counters invalidate the node tag.');
+
+    $cache->set('node12', 1, -1, ['cookieless_stats:node:12']);
+    $rollup->refreshNodeCounters();
+    $this->assertNotFalse($cache->get('node12'), 'Unchanged counters leave the tag alone.');
+  }
+
+}

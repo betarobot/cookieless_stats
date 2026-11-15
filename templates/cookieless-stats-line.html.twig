@@ -1,0 +1,34 @@
+{#
+/**
+ * @file
+ * Line chart. Variables are precomputed by ChartBuilder::line().
+ */
+#}
+<figure class="cls-chart cls-chart--line">
+  <ul class="cls-legend">
+    {% for line in series %}
+      <li class="{{ line.class }}"><span class="cls-swatch" aria-hidden="true"></span>{{ line.name }}</li>
+    {% endfor %}
+  </ul>
+  <svg viewBox="{{ view_box }}" role="img" aria-label="{{ aria_label }}" focusable="false">
+    {% for tick in ticks %}
+      <line class="cls-grid" x1="{{ plot_left }}" x2="{{ plot_right }}" y1="{{ tick.y }}" y2="{{ tick.y }}"/>
+      <text class="cls-text" x="{{ plot_left - 6 }}" y="{{ tick.y }}" text-anchor="end" dominant-baseline="middle">{{ tick.label }}</text>
+    {% endfor %}
+    {% for label in x_labels %}
+      <text class="cls-text" x="{{ label.x }}" y="{{ label_y }}" text-anchor="middle">{{ label.text }}</text>
+    {% endfor %}
+    {% for line in series %}
+      <g class="{{ line.class }}">
+        <polyline class="cls-line" points="{{ line.points }}"/>
+        {% for mark in line.marks %}
+          <circle class="cls-point" cx="{{ mark.cx }}" cy="{{ mark.cy }}" r="3" tabindex="0" data-label="{{ mark.label }}" data-series="{{ line.name }}" data-value="{{ mark.value }}"><title>{{ mark.text }}</title></circle>
+        {% endfor %}
+      </g>
+    {% endfor %}
+  </svg>
+  <details class="cls-data">
+    <summary>{{ 'Show data table'|t }}</summary>
+    {{ table }}
+  </details>
+</figure>

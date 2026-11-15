@@ -1,0 +1,5 @@
+cookieless_stats.node:
+  title: 'Stats'
+  route_name: cookieless_stats.node
+  base_route: entity.node.canonical
+  weight: 50

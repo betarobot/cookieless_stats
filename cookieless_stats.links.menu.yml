@@ -1,0 +1,11 @@
+cookieless_stats.dashboard:
+  title: 'Cookieless stats'
+  description: 'Privacy-friendly traffic statistics.'
+  parent: system.admin_reports
+  route_name: cookieless_stats.dashboard
+
+cookieless_stats.settings:
+  title: 'Cookieless stats'
+  description: 'Configure privacy-friendly traffic statistics.'
+  parent: system.admin_config_system
+  route_name: cookieless_stats.settings

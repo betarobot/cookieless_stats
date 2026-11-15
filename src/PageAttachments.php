@@ -1,0 +1,68 @@
+<?php
+
+namespace Drupal\cookieless_stats;
+
+use Drupal\Core\Config\ConfigFactoryInterface;
+use Drupal\Core\Path\CurrentPathStack;
+use Drupal\Core\Path\PathMatcherInterface;
+use Drupal\path_alias\AliasManagerInterface;
+use Drupal\Core\Routing\AdminContext;
+use Drupal\Core\Session\AccountInterface;
+use Drupal\Core\Url;
+
+/**
+ * Attaches the tracking beacon to public pages.
+ */
+class PageAttachments {
+
+  /**
+   * Constructs a PageAttachments.
+   */
+  public function __construct(
+    protected PageContext $pageContext,
+    protected ConfigFactoryInterface $configFactory,
+    protected AdminContext $adminContext,
+    protected AccountInterface $currentUser,
+    protected PathMatcherInterface $pathMatcher,
+    protected CurrentPathStack $currentPath,
+    protected ?AliasManagerInterface $aliasManager = NULL,
+  ) {}
+
+  /**
+   * Implements hook_page_attachments().
+   */
+  public function attach(array &$attachments): void {
+    $config = $this->configFactory->get('cookieless_stats.settings');
+    $attachments['#cache']['contexts'][] = 'route';
+    $attachments['#cache']['contexts'][] = 'user.roles';
+    $attachments['#cache']['contexts'][] = 'url.path';
+    $attachments['#cache']['tags'][] = 'config:cookieless_stats.settings';
+
+    if ($this->adminContext->isAdminRoute()) {
+      return;
+    }
+    $excluded_paths = (string) $config->get('excluded_paths');
+    if ($excluded_paths !== '') {
+      $path = $this->currentPath->getPath();
+      if ($this->pathMatcher->matchPath($path, $excluded_paths)) {
+        return;
+      }
+      if ($this->aliasManager && $this->pathMatcher->matchPath($this->aliasManager->getAliasByPath($path), $excluded_paths)) {
+        return;
+      }
+    }
+    if (array_intersect($this->currentUser->getRoles(), (array) $config->get('excluded_roles'))) {
+      return;
+    }
+
+    $json = $this->pageContext->encode($this->pageContext->build());
+    $attachments['#attached']['library'][] = 'cookieless_stats/beacon';
+    $attachments['#attached']['drupalSettings']['cookielessStats'] = [
+      'endpoint' => Url::fromUserInput('/cookieless-stats/hit')->toString(),
+      'ctx' => $json,
+      'sig' => $this->pageContext->sign($json),
+      'dnt' => (bool) $config->get('honor_gpc_dnt'),
+    ];
+  }
+
+}

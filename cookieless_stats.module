@@ -1,0 +1,186 @@
+<?php
+
+/**
+ * @file
+ * Cookieless Stats: privacy-friendly traffic statistics.
+ */
+
+use Drupal\Core\Entity\Display\EntityViewDisplayInterface;
+use Drupal\Core\Routing\RouteMatchInterface;
+use Drupal\Core\Url;
+use Drupal\node\NodeInterface;
+
+/**
+ * Implements hook_help().
+ */
+function cookieless_stats_help($route_name, RouteMatchInterface $route_match) {
+  if ($route_name !== 'help.page.cookieless_stats') {
+    return NULL;
+  }
+  $output = '<h2>' . t('About') . '</h2>';
+  $output .= '<p>' . t('Cookieless Stats gives an approximate picture of site traffic without cookies, client-side storage, stored IP addresses or external services. It records page views, approximate daily visitors and visits, landing and exit pages, referrer hosts, and device and browser classes.') . '</p>';
+  $output .= '<h2>' . t('Uses') . '</h2>';
+  $output .= '<dl>';
+  $output .= '<dt>' . t('Viewing reports') . '</dt>';
+  $output .= '<dd>' . t('Users with the "View cookieless stats" permission can open the <a href=":dashboard">dashboard</a>, drill into a page, bundle or view, and see a Stats tab on each node.', [':dashboard' => Url::fromRoute('cookieless_stats.dashboard')->toString()]) . '</dd>';
+  $output .= '<dt>' . t('Configuring tracking') . '</dt>';
+  $output .= '<dd>' . t('Excluded roles and paths, retention and other options are on the <a href=":settings">settings page</a>, which also summarises what is stored.', [':settings' => Url::fromRoute('cookieless_stats.settings')->toString()]) . '</dd>';
+  $output .= '<dt>' . t('Popular content lists') . '</dt>';
+  $output .= '<dd>' . t('In Views, node fields, sorts and filters from the "Cookieless stats" group provide total views, 7 and 30 day views and visitors.') . '</dd>';
+  $output .= '</dl>';
+  return $output;
+}
+
+/**
+ * Implements hook_page_attachments().
+ */
+function cookieless_stats_page_attachments(array &$attachments) {
+  \Drupal::service('cookieless_stats.page_attachments')->attach($attachments);
+}
+
+/**
+ * Implements hook_cron().
+ */
+function cookieless_stats_cron() {
+  \Drupal::service('cookieless_stats.salt')->rotateIfNeeded();
+  $rollup = \Drupal::service('cookieless_stats.rollup');
+  $rollup->run();
+  $rollup->refreshNodeCounters();
+  $rollup->prune();
+}
+
+/**
+ * Implements hook_entity_extra_field_info().
+ */
+function cookieless_stats_entity_extra_field_info(): array {
+  $extra = [];
+  foreach (array_keys(\Drupal::service('entity_type.bundle.info')->getBundleInfo('node')) as $bundle) {
+    $extra['node'][$bundle]['display']['cookieless_stats_views'] = [
+      'label' => t('View count'),
+      'description' => t('Number of views counted by Cookieless Stats.'),
+      'weight' => 100,
+      'visible' => FALSE,
+    ];
+  }
+  return $extra;
+}
+
+/**
+ * Implements hook_ENTITY_TYPE_view() for node entities.
+ */
+function cookieless_stats_node_view(array &$build, NodeInterface $node, EntityViewDisplayInterface $display, string $view_mode): void {
+  if (!$display->getComponent('cookieless_stats_views') || $node->isNew()) {
+    return;
+  }
+  $count = (int) \Drupal::database()
+    ->select('cookieless_stats_node', 'n')
+    ->fields('n', ['total_views'])
+    ->condition('nid', $node->id())
+    ->execute()
+    ->fetchField();
+  $build['cookieless_stats_views'] = [
+    '#markup' => \Drupal::translation()->formatPlural($count, '1 view', '@count views'),
+    '#prefix' => '<div class="cookieless-stats-views">',
+    '#suffix' => '</div>',
+    '#cache' => ['tags' => ['cookieless_stats:node:' . $node->id()]],
+  ];
+}
+
+/**
+ * Implements hook_ENTITY_TYPE_predelete() for node entities.
+ */
+function cookieless_stats_node_predelete(NodeInterface $node): void {
+  \Drupal::database()
+    ->delete('cookieless_stats_node')
+    ->condition('nid', $node->id())
+    ->execute();
+}
+
+/**
+ * Implements hook_theme().
+ */
+function cookieless_stats_theme() {
+  return [
+    'cookieless_stats_dashboard' => [
+      'variables' => [
+        'picker' => [],
+        'kpis' => [],
+        'kpi_help' => '',
+        'empty' => FALSE,
+        'sections' => [],
+      ],
+    ],
+    'cookieless_stats_line' => [
+      'variables' => [
+        'title' => '',
+        'aria_label' => '',
+        'view_box' => '0 0 640 220',
+        'plot_left' => 40,
+        'plot_right' => 624,
+        'label_y' => 214,
+        'ticks' => [],
+        'x_labels' => [],
+        'series' => [],
+        'table' => [],
+      ],
+    ],
+    'cookieless_stats_hbar' => [
+      'variables' => [
+        'title' => '',
+        'aria_label' => '',
+        'view_box' => '0 0 640 32',
+        'bars' => [],
+        'table' => [],
+      ],
+    ],
+    'cookieless_stats_heatmap' => [
+      'variables' => [
+        'title' => '',
+        'aria_label' => '',
+        'view_box' => '0 0 640 142',
+        'cells' => [],
+        'day_labels' => [],
+        'hour_labels' => [],
+        'table' => [],
+      ],
+    ],
+  ];
+}
+
+/**
+ * Implements hook_views_data().
+ */
+function cookieless_stats_views_data(): array {
+  $data['cookieless_stats_node']['table']['group'] = t('Cookieless stats');
+  $data['cookieless_stats_node']['table']['join']['node_field_data'] = [
+    'left_field' => 'nid',
+    'field' => 'nid',
+  ];
+
+  $numeric = [
+    'total_views' => [t('Total views'), t('Total number of views of the node.')],
+    'views_7d' => [t('Views (7 days)'), t('Number of views in the last 7 days.')],
+    'views_30d' => [t('Views (30 days)'), t('Number of views in the last 30 days.')],
+    'visitors_30d' => [t('Visitors (30 days)'), t('Estimated daily-unique visitors summed over the last 30 days.')],
+  ];
+  foreach ($numeric as $column => [$title, $help]) {
+    $data['cookieless_stats_node'][$column] = [
+      'title' => $title,
+      'help' => $help,
+      'field' => ['id' => 'numeric'],
+      'sort' => ['id' => 'standard'],
+      'filter' => ['id' => 'numeric'],
+      'argument' => ['id' => 'numeric'],
+    ];
+  }
+
+  $data['cookieless_stats_node']['last_viewed'] = [
+    'title' => t('Last viewed'),
+    'help' => t('Time of the most recent view of the node.'),
+    'field' => ['id' => 'date'],
+    'sort' => ['id' => 'date'],
+    'filter' => ['id' => 'date'],
+  ];
+
+  return $data;
+}
