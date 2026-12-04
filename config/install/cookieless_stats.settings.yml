@@ -31,3 +31,19 @@ raw_retention_days: 2
 aggregate_retention_days: 0
 flood_limit: 120
 flood_window: 600
+download_extensions:
+  - 7z
+  - apk
+  - appimage
+  - deb
+  - dmg
+  - exe
+  - gz
+  - iso
+  - msi
+  - pkg
+  - rar
+  - rpm
+  - tgz
+  - xz
+  - zip

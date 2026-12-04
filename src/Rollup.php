@@ -32,22 +32,28 @@ class Rollup {
   }
 
   /**
-   * Returns past days that have raw hits but no daily total yet, oldest first.
+   * Returns past days with raw hits or downloads but no daily total, oldest first.
    *
    * @return int[]
    *   The days.
    */
   public function pendingDays(): array {
-    $rolled = $this->database->select('cookieless_stats_daily', 'd')
-      ->fields('d', ['day'])
-      ->condition('d.dim', 'total');
-    $query = $this->database->select('cookieless_stats_hit', 'h')
-      ->fields('h', ['day'])
-      ->distinct()
-      ->condition('h.day', $this->today(), '<')
-      ->condition('h.day', $rolled, 'NOT IN')
-      ->orderBy('h.day');
-    return array_map('intval', $query->execute()->fetchCol());
+    $days = [];
+    foreach (['cookieless_stats_hit', 'cookieless_stats_download'] as $table) {
+      $rolled = $this->database->select('cookieless_stats_daily', 'd')
+        ->fields('d', ['day'])
+        ->condition('d.dim', 'total');
+      $query = $this->database->select($table, 'h')
+        ->fields('h', ['day'])
+        ->distinct()
+        ->condition('h.day', $this->today(), '<')
+        ->condition('h.day', $rolled, 'NOT IN');
+      foreach ($query->execute()->fetchCol() as $day) {
+        $days[(int) $day] = (int) $day;
+      }
+    }
+    ksort($days);
+    return array_values($days);
   }
 
   /**
@@ -173,7 +179,7 @@ class Rollup {
 
     $retention = max(1, (int) $settings->get('raw_retention_days'));
     $cutoff = Range::addDays($today, -$retention);
-    foreach (['cookieless_stats_hit', 'cookieless_stats_visit'] as $table) {
+    foreach (['cookieless_stats_hit', 'cookieless_stats_visit', 'cookieless_stats_download'] as $table) {
       $rolled = $this->database->select('cookieless_stats_daily', 'd')
         ->fields('d', ['day'])
         ->condition('d.dim', 'total');

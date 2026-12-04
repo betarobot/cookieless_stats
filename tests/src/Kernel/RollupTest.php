@@ -57,6 +57,7 @@ class RollupTest extends KernelTestBase {
     $this->installSchema('cookieless_stats', [
       'cookieless_stats_hit',
       'cookieless_stats_visit',
+      'cookieless_stats_download',
       'cookieless_stats_daily',
       'cookieless_stats_node',
     ]);
@@ -370,6 +371,56 @@ class RollupTest extends KernelTestBase {
     $cache->set('node12', 1, -1, ['cookieless_stats:node:12']);
     $rollup->refreshNodeCounters();
     $this->assertNotFalse($cache->get('node12'), 'Unchanged counters leave the tag alone.');
+  }
+
+  /**
+   * Records one download.
+   */
+  protected function download(int $ts, string $ip, string $url): void {
+    $this->setNow($ts);
+    $page = $this->container->get('cookieless_stats.page_context');
+    $c = $page->encode(['t' => 'node', 'k' => '12', 'b' => 'article', 'f' => 0]);
+    $request = Request::create('http://example.com/cookieless-stats/hit', 'POST', [], [], [], [
+      'HTTP_USER_AGENT' => self::DESKTOP,
+      'REMOTE_ADDR' => $ip,
+      'CONTENT_TYPE' => 'application/json',
+    ], json_encode(['e' => 'd', 'd' => $url, 'p' => '/a1', 'r' => '', 'c' => $c, 's' => $page->sign($c)]));
+    $this->assertTrue($this->container->get('cookieless_stats.tracker')->record($request), $url);
+  }
+
+  /**
+   * Downloads are aggregated per file without touching page metrics.
+   */
+  public function testDownloadDimension(): void {
+    $this->seed();
+    $this->download(self::T0 + 100, '203.0.113.1', 'http://example.com/app.dmg');
+    $this->download(self::T0 + 200, '203.0.113.1', 'http://example.com/app.dmg');
+    $this->download(self::T0 + 300, '203.0.113.2', 'http://example.com/app.dmg');
+    $this->download(self::T0 + 400, '203.0.113.2', 'https://cdn.example.org/app.zip');
+    $this->tomorrow();
+    $this->container->get('cookieless_stats.rollup')->run();
+    $rows = $this->daily();
+    $this->assertSame([3, 2, 0, 0, 0], $rows['download:/app.dmg']);
+    $this->assertSame([1, 1, 0, 0, 0], $rows['download:cdn.example.org/app.zip']);
+    $this->assertSame([5, 2, 3, 3, 3], $rows['total:']);
+  }
+
+  /**
+   * A day with downloads only is rolled up once and then pruned.
+   */
+  public function testDownloadOnlyDay(): void {
+    $this->config('cookieless_stats.settings')->set('raw_retention_days', 1)->save();
+    $this->download(self::T0, '203.0.113.1', 'http://example.com/app.dmg');
+    $rollup = $this->container->get('cookieless_stats.rollup');
+    $this->tomorrow();
+    $this->assertSame([self::DAY], $rollup->pendingDays());
+    $this->assertSame(1, $rollup->run());
+    $this->assertSame([], $rollup->pendingDays());
+    $rows = $this->daily();
+    $this->assertSame([0, 0, 0, 0, 0], $rows['total:']);
+    $this->assertSame([1, 1, 0, 0, 0], $rows['download:/app.dmg']);
+    $rollup->prune();
+    $this->assertSame(0, $this->rows('cookieless_stats_download'));
   }
 
 }

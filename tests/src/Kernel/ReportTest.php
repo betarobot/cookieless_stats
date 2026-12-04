@@ -50,6 +50,7 @@ class ReportTest extends KernelTestBase {
     $this->installSchema('cookieless_stats', [
       'cookieless_stats_hit',
       'cookieless_stats_visit',
+      'cookieless_stats_download',
       'cookieless_stats_daily',
       'cookieless_stats_node',
     ]);

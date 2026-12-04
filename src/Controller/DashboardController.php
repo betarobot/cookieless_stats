@@ -67,6 +67,7 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
     $sections[] = $this->tableSection($this->t('Landing pages'), 'page', $this->report->landings($range), 'entries');
     $sections[] = $this->tableSection($this->t('Exit pages'), 'page', $this->report->exits($range), 'exits');
     $sections[] = $this->tableSection($this->t('Top referrers'), 'referrer', $this->report->top($range, 'referrer'), 'visits');
+    $sections[] = $this->downloadSection($this->report->top($range, 'download', 20));
     $sections[] = $this->contentSection($this->report->top($range, 'bundle', 20));
     $sections[] = [
       'title' => $this->t('Devices'),
@@ -221,6 +222,35 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
         '#header' => $header,
         '#rows' => $table_rows,
         '#empty' => $this->t('No data'),
+      ],
+    ];
+  }
+
+  /**
+   * Builds the downloads table: clicks on links to tracked file types.
+   *
+   * @param array[] $rows
+   *   Rows of the download dimension, where pageviews holds the downloads.
+   */
+  protected function downloadSection(array $rows): array {
+    $max = max(array_merge([0], array_column($rows, 'pageviews')));
+    $table_rows = [];
+    foreach ($rows as $row) {
+      $table_rows[] = [
+        $row['dkey'],
+        $row['pageviews'],
+        $row['visitors'],
+        $this->barCell($row['pageviews'], $max),
+      ];
+    }
+    return [
+      'title' => $this->t('Downloads'),
+      'help' => $this->t('Clicks on links to tracked file types. Downloads started another way, such as app updates or a copied link, are not counted.'),
+      'content' => [
+        '#type' => 'table',
+        '#header' => [$this->t('File'), $this->t('Downloads'), $this->t('Visitors'), ''],
+        '#rows' => $table_rows,
+        '#empty' => $this->t('No downloads'),
       ],
     ];
   }

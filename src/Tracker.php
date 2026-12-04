@@ -12,7 +12,7 @@ use Drupal\path_alias\AliasManagerInterface;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
- * Validates a beacon request and records the hit.
+ * Validates a beacon request and records the hit or download.
  */
 class Tracker {
 
@@ -43,7 +43,10 @@ class Tracker {
   ) {}
 
   /**
-   * Records the hit described by a beacon request.
+   * Records the hit or download described by a beacon request.
+   *
+   * A download beacon carries e = 'd' and the clicked URL in d. It passes the
+   * same checks and flood limits as a page hit.
    *
    * @return bool
    *   TRUE when a row was written.
@@ -81,6 +84,13 @@ class Tracker {
     }
 
     $config = $this->configFactory->get('cookieless_stats.settings');
+    $file = NULL;
+    if (($data['e'] ?? NULL) === 'd') {
+      $file = is_string($data['d'] ?? NULL) ? $this->downloadKey($data['d'], $request->getHost(), (array) $config->get('download_extensions')) : '';
+      if ($file === '') {
+        return FALSE;
+      }
+    }
     $ua = (string) $request->headers->get('User-Agent', '');
     if (UserAgent::isBot($ua, (array) $config->get('bot_patterns'))) {
       return FALSE;
@@ -115,6 +125,16 @@ class Tracker {
     $tz = (string) $this->configFactory->get('system.date')->get('timezone.default') ?: 'UTC';
     $day = Range::dayOf($now, $tz);
     $hour = (int) (new \DateTimeImmutable('@' . $now))->setTimezone(new \DateTimeZone($tz))->format('G');
+
+    if ($file !== NULL) {
+      $this->database->insert('cookieless_stats_download')->fields([
+        'ts' => $now,
+        'day' => $day,
+        'visitor' => $visitor,
+        'file' => $file,
+      ])->execute();
+      return TRUE;
+    }
 
     [$ref_host, $ref_path] = $this->parseReferrer($r, $request->getHost());
     $device = UserAgent::device($ua);
@@ -170,6 +190,42 @@ class Tracker {
       $p = '/';
     }
     return mb_substr($p, 0, 255);
+  }
+
+  /**
+   * Turns a clicked download URL into its stored key.
+   *
+   * A file on this site is keyed by its path, a file elsewhere by host and
+   * path. Query string and fragment are dropped.
+   *
+   * @param string $url
+   *   The absolute URL of the clicked link.
+   * @param string $site_host
+   *   The host of this site.
+   * @param string[] $extensions
+   *   The tracked file extensions, lowercase, without a dot.
+   *
+   * @return string
+   *   The key, or '' when the URL is not a tracked download.
+   */
+  public static function downloadKey(string $url, string $site_host, array $extensions): string {
+    if (!$extensions || !mb_check_encoding($url, 'UTF-8')) {
+      return '';
+    }
+    $parts = parse_url($url);
+    if (!is_array($parts) || !in_array(strtolower($parts['scheme'] ?? ''), ['http', 'https'], TRUE) || ($parts['host'] ?? '') === '') {
+      return '';
+    }
+    $path = self::normalizePath($parts['path'] ?? '/');
+    $extension = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+    if ($extension === '' || !in_array($extension, $extensions, TRUE)) {
+      return '';
+    }
+    $host = self::stripWww(mb_strtolower($parts['host']));
+    if ($host === self::stripWww(mb_strtolower($site_host))) {
+      return $path;
+    }
+    return mb_substr($host . $path, 0, 255);
   }
 
   /**

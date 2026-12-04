@@ -122,6 +122,29 @@ class DashboardTest extends BrowserTestBase {
   }
 
   /**
+   * Downloads are listed per file on the overview.
+   */
+  public function testDownloads(): void {
+    $page = \Drupal::service('cookieless_stats.page_context');
+    $encoded = $page->encode(['t' => 'route', 'k' => 'x', 'b' => '', 'f' => 1]);
+    foreach (['203.0.113.5', '203.0.113.6', '203.0.113.6'] as $ip) {
+      $request = Request::create('http://example.com/cookieless-stats/hit', 'POST', [], [], [], [
+        'HTTP_USER_AGENT' => self::UA,
+        'REMOTE_ADDR' => $ip,
+        'CONTENT_TYPE' => 'application/json',
+      ], json_encode(['e' => 'd', 'd' => 'http://example.com/files/App.dmg', 'p' => '/', 'c' => $encoded, 's' => $page->sign($encoded)]));
+      $this->assertTrue(\Drupal::service('cookieless_stats.tracker')->record($request));
+    }
+    $this->drupalLogin($this->drupalCreateUser(['view cookieless stats']));
+    $this->drupalGet('/admin/reports/cookieless-stats');
+    $this->assertSession()->pageTextContains('Downloads');
+    $row = $this->assertSession()->elementExists('xpath', '//table[.//th[text()="File"]]//tr[td[1][text()="/files/app.dmg"]]');
+    $cells = $row->findAll('css', 'td');
+    $this->assertSame('3', trim($cells[1]->getText()));
+    $this->assertSame('2', trim($cells[2]->getText()));
+  }
+
+  /**
    * Recorded hits show with resolved labels, in drill-downs and on the tab.
    */
   public function testLabelsAndDrillDown(): void {

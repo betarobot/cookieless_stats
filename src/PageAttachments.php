@@ -62,6 +62,7 @@ class PageAttachments {
       'ctx' => $json,
       'sig' => $this->pageContext->sign($json),
       'dnt' => (bool) $config->get('honor_gpc_dnt'),
+      'dl' => array_values((array) $config->get('download_extensions')),
     ];
   }
 

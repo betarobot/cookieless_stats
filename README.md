@@ -27,6 +27,8 @@ It provides:
   taxonomy terms and other routes.
 - Landing and exit pages, referrer hosts, device and browser classes, and a
   weekday by hour heatmap.
+- Download counts: clicks on links to tracked file types (for example
+  `.dmg` or `.zip`), per file, on this site or elsewhere.
 - A dashboard at `/admin/reports/cookieless-stats` with charts, drill-down
   reports and a "Stats" tab on each node.
 - Per-node counters exposed to Views.
@@ -58,6 +60,9 @@ Settings are at `/admin/config/system/cookieless-stats`
 - Honor Global Privacy Control and Do Not Track (default: on). When on, the
   beacon does not send anything for visitors who have either signal set.
 - Bot patterns: case-insensitive tokens matched against the user agent.
+- Download file extensions (default: `7z apk appimage deb dmg exe gz iso msi
+  pkg rar rpm tgz xz zip`). Clicks on links to these files are counted as
+  downloads. Empty turns download counting off.
 - Visit timeout in minutes (default: 30).
 - Raw retention in days (default: 2, minimum 1).
 - Aggregate retention in days (default: 0, keep forever).
@@ -98,6 +103,11 @@ limits will be wrong.
    excluded, or the flood limit is exceeded.
 4. Otherwise it computes a visitor hash, assigns the hit to a visit and writes
    one hit row.
+5. When a visitor clicks (or middle-clicks) a link whose path ends in a
+   tracked extension, the script sends a download beacon to the same endpoint
+   with the link's URL, without query string or fragment. It passes the same
+   checks and shares the flood limits; the server checks the extension again
+   and writes one download row.
 
 Visitor hash:
 
@@ -159,13 +169,20 @@ Raw visits, table `cookieless_stats_visit` (kept for the raw retention period):
 - `entry_path`, `entry_type`, `entry_key`: the landing page.
 - `referrer_host`, `device`, `browser`.
 
+Raw downloads, table `cookieless_stats_download` (kept for the raw retention
+period): `did`, `ts`, `day`, `visitor` (same daily hash) and `file`: the path
+of a file on this site, or host and path of a file elsewhere, without query
+string, at most 255 characters.
+
 Daily aggregates, table `cookieless_stats_daily` (kept for the aggregate
 retention period, by default forever): `day`, `dim`, `dkey`, `pageviews`,
 `visitors`, `visits`, `entries`, `exits`. Dimensions are `total`, `path`,
-`page`, `bundle`, `referrer`, `device`, `browser` and `hour`. Aggregates
-contain no visitor hashes. Per day, only the top 1000 `path` keys (by
-pageviews) and top 1000 `referrer` keys (by visits) are kept; the rest is
-summed into one row with the key `(other)`.
+`page`, `bundle`, `referrer`, `device`, `browser`, `hour` and `download`
+(per file: `pageviews` holds the downloads and `visitors` the distinct
+visitors who downloaded it). Aggregates contain no visitor hashes. Per day,
+only the top 1000 `path` keys (by pageviews), `referrer` keys (by visits) and
+`download` keys (by downloads) are kept; the rest is summed into one row with
+the key `(other)`.
 
 Per-node counters, table `cookieless_stats_node`: `nid`, `total_views`,
 `views_7d`, `views_30d`, `visitors_30d`, `last_viewed`.
@@ -190,8 +207,8 @@ apply role exclusion; it sets and stores no cookie of its own.
 > store your IP address. Your IP address, browser and language are combined
 > with a secret that changes every day into a short code that cannot be traced
 > back to you or linked to a visit on another day. We keep the pages you view,
-> the website you came from (host name only), and a rough device and browser
-> type. Detailed records are deleted after 2 days; only daily totals remain.
+> the files you download, the website you came from (host name only), and a
+> rough device and browser type. Detailed records are deleted after 2 days; only daily totals remain.
 > No data is shared with other parties. If your browser sends a Global Privacy
 > Control or Do Not Track signal, nothing is recorded.
 
@@ -215,6 +232,11 @@ not emulated.
 
 ## Known limitations
 
+- Downloads are counted from link clicks on tracked pages. Downloads started
+  another way (a copied or shared link, "Save link as", a script, an app's
+  own updater) are not counted, and neither are clicks by visitors with a
+  privacy signal when that is honored. A click is counted even if the
+  download is cancelled.
 - Unique visitors are approximate. Same IP, same browser and same language
   within 30 minutes with no referrer merge. A visit crossing midnight splits.
   Visitors over a range are visitor-days, not true unique people.

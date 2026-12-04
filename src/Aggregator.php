@@ -25,7 +25,7 @@ class Aggregator {
   /**
    * The unbounded dimensions and the metric that ranks their keys.
    */
-  const CAPPED_DIMS = ['path' => 'pageviews', 'referrer' => 'visits'];
+  const CAPPED_DIMS = ['path' => 'pageviews', 'referrer' => 'visits', 'download' => 'pageviews'];
 
   /**
    * Constructs an Aggregator.
@@ -83,7 +83,44 @@ class Aggregator {
         ];
       }
     }
-    return $this->capRows(array_merge($rows, $this->computeVisitDims($day)));
+    $downloads = $this->computeDownloads($day);
+    if ($downloads && !isset($groups['total'])) {
+      // A day with downloads but no page hits still needs its total row:
+      // it marks the day as rolled up.
+      $rows[] = ['dim' => 'total', 'dkey' => '', 'pageviews' => 0, 'visitors' => 0, 'visits' => 0, 'entries' => 0, 'exits' => 0];
+    }
+    return $this->capRows(array_merge($rows, $this->computeVisitDims($day), $downloads));
+  }
+
+  /**
+   * Computes the download dimension: one row per file.
+   *
+   * The pageviews column holds the number of downloads and visitors the
+   * number of distinct visitors who downloaded the file.
+   */
+  protected function computeDownloads(int $day): array {
+    $groups = [];
+    $result = $this->database->select('cookieless_stats_download', 'd')
+      ->fields('d', ['visitor', 'file'])
+      ->condition('d.day', $day)
+      ->execute();
+    foreach ($result as $download) {
+      $groups[$download->file]['count'] = ($groups[$download->file]['count'] ?? 0) + 1;
+      $groups[$download->file]['visitors'][$download->visitor] = TRUE;
+    }
+    $rows = [];
+    foreach ($groups as $file => $group) {
+      $rows[] = [
+        'dim' => 'download',
+        'dkey' => (string) $file,
+        'pageviews' => $group['count'],
+        'visitors' => count($group['visitors']),
+        'visits' => 0,
+        'entries' => 0,
+        'exits' => 0,
+      ];
+    }
+    return $rows;
   }
 
   /**

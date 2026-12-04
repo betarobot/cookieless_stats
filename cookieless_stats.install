@@ -71,6 +71,27 @@ function cookieless_stats_schema(): array {
     ],
   ];
 
+  $schema['cookieless_stats_download'] = [
+    'description' => 'Raw download clicks, short-lived.',
+    'fields' => [
+      'did' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
+      'ts' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'day' => ['type' => 'int', 'not null' => TRUE, 'default' => 0, 'description' => 'YYYYMMDD in the site timezone.'],
+      'visitor' => ['type' => 'char', 'length' => 32, 'not null' => TRUE, 'default' => ''],
+      'file' => [
+        'type' => 'varchar',
+        'length' => 255,
+        'not null' => TRUE,
+        'default' => '',
+        'description' => 'Path on this site, or host and path elsewhere.',
+      ],
+    ],
+    'primary key' => ['did'],
+    'indexes' => [
+      'day' => ['day'],
+    ],
+  ];
+
   $schema['cookieless_stats_daily'] = [
     'description' => 'Long-lived daily aggregates per dimension.',
     'fields' => [
@@ -144,6 +165,22 @@ function cookieless_stats_uninstall(): void {
     $database->delete('flood')
       ->condition('event', ['cookieless_stats.hit', 'cookieless_stats.hit_ip'], 'IN')
       ->execute();
+  }
+}
+
+/**
+ * Adds download tracking: the raw download table and the tracked extensions.
+ */
+function cookieless_stats_update_10001(): void {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->tableExists('cookieless_stats_download')) {
+    $schema->createTable('cookieless_stats_download', cookieless_stats_schema()['cookieless_stats_download']);
+  }
+  $config = \Drupal::configFactory()->getEditable('cookieless_stats.settings');
+  if ($config->get('download_extensions') === NULL) {
+    $config->set('download_extensions', [
+      '7z', 'apk', 'appimage', 'deb', 'dmg', 'exe', 'gz', 'iso', 'msi', 'pkg', 'rar', 'rpm', 'tgz', 'xz', 'zip',
+    ])->save();
   }
 }
 

@@ -61,7 +61,7 @@ class PurgeForm extends ConfirmFormBase {
    * {@inheritdoc}
    */
   public function getDescription() {
-    return $this->t('This deletes all raw hits, visits, daily totals and node counters. This action cannot be undone.');
+    return $this->t('This deletes all raw hits, visits, downloads, daily totals and node counters. This action cannot be undone.');
   }
 
   /**
@@ -86,7 +86,7 @@ class PurgeForm extends ConfirmFormBase {
       ->fields('n', ['nid'])
       ->execute()
       ->fetchCol();
-    foreach (['hit', 'visit', 'daily', 'node'] as $table) {
+    foreach (['hit', 'visit', 'download', 'daily', 'node'] as $table) {
       $this->database->truncate('cookieless_stats_' . $table)->execute();
     }
     if ($this->database->schema()->tableExists('flood')) {

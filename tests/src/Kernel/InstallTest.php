@@ -26,6 +26,7 @@ class InstallTest extends KernelTestBase {
     $this->installSchema('cookieless_stats', [
       'cookieless_stats_hit',
       'cookieless_stats_visit',
+      'cookieless_stats_download',
       'cookieless_stats_daily',
       'cookieless_stats_node',
     ]);
@@ -37,7 +38,7 @@ class InstallTest extends KernelTestBase {
    */
   public function testSchemaAndConfig(): void {
     $schema = $this->container->get('database')->schema();
-    foreach (['hit', 'visit', 'daily', 'node'] as $name) {
+    foreach (['hit', 'visit', 'download', 'daily', 'node'] as $name) {
       $this->assertTrue($schema->tableExists('cookieless_stats_' . $name), $name);
     }
     $this->assertTrue($schema->fieldExists('cookieless_stats_visit', 'last_ref'));
@@ -53,6 +54,7 @@ class InstallTest extends KernelTestBase {
     $this->assertSame(2, $config->get('raw_retention_days'));
     $this->assertSame(['administrator'], $config->get('excluded_roles'));
     $this->assertNotEmpty($config->get('bot_patterns'));
+    $this->assertContains('dmg', $config->get('download_extensions'));
   }
 
   /**

@@ -70,7 +70,7 @@ class SettingsForm extends ConfigFormBase {
       '#title' => $this->t('What is stored'),
       '#open' => TRUE,
       'text' => [
-        '#markup' => '<p>' . $this->t('No cookies are set and no IP address or full user agent is stored. Visitors are told apart by a hash that mixes the request details with a salt that changes every day, so a person cannot be followed from one day to the next. For each page view only the path, the referrer host (never the full referrer URL) and coarse device and browser classes are kept. Raw rows are kept for the number of days set below; after that only daily totals remain.') . '</p>',
+        '#markup' => '<p>' . $this->t('No cookies are set and no IP address or full user agent is stored. Visitors are told apart by a hash that mixes the request details with a salt that changes every day, so a person cannot be followed from one day to the next. For each page view only the path, the referrer host (never the full referrer URL) and coarse device and browser classes are kept, and for a download click only the file address without its query string. Raw rows are kept for the number of days set below; after that only daily totals remain.') . '</p>',
       ],
     ];
 
@@ -105,6 +105,13 @@ class SettingsForm extends ConfigFormBase {
       '#description' => $this->t('One case-insensitive User-Agent fragment per line. Matching requests are ignored.'),
       '#default_value' => implode("\n", $config->get('bot_patterns') ?? []),
       '#rows' => 8,
+    ];
+    $form['download_extensions'] = [
+      '#type' => 'textfield',
+      '#title' => $this->t('Download file extensions'),
+      '#description' => $this->t('Clicks on links to files with these extensions are counted as downloads, separated by spaces or commas, for example dmg zip pdf. Leave empty to count no downloads.'),
+      '#default_value' => implode(' ', $config->get('download_extensions') ?? []),
+      '#maxlength' => 512,
     ];
     $form['visit_timeout'] = [
       '#type' => 'number',
@@ -164,6 +171,12 @@ class SettingsForm extends ConfigFormBase {
    */
   public function validateForm(array &$form, FormStateInterface $form_state): void {
     parent::validateForm($form, $form_state);
+    foreach ($this->parseExtensions((string) $form_state->getValue('download_extensions')) as $extension) {
+      if (!preg_match('/^[a-z0-9]{1,16}$/', $extension)) {
+        $form_state->setErrorByName('download_extensions', $this->t('"@extension" is not a file extension. Use letters and digits only, without the dot.', ['@extension' => $extension]));
+        break;
+      }
+    }
     $raw = (int) $form_state->getValue('raw_retention_days');
     $aggregate = (int) $form_state->getValue('aggregate_retention_days');
     if ($aggregate !== 0 && $aggregate <= $raw) {
@@ -184,6 +197,7 @@ class SettingsForm extends ConfigFormBase {
       ->set('excluded_paths', trim((string) $form_state->getValue('excluded_paths')))
       ->set('honor_gpc_dnt', (bool) $form_state->getValue('honor_gpc_dnt'))
       ->set('bot_patterns', $patterns)
+      ->set('download_extensions', $this->parseExtensions((string) $form_state->getValue('download_extensions')))
       ->set('visit_timeout', (int) $form_state->getValue('visit_timeout'))
       ->set('raw_retention_days', (int) $form_state->getValue('raw_retention_days'))
       ->set('aggregate_retention_days', (int) $form_state->getValue('aggregate_retention_days'))
@@ -191,6 +205,17 @@ class SettingsForm extends ConfigFormBase {
       ->set('flood_window', (int) $form_state->getValue('flood_window'))
       ->save();
     parent::submitForm($form, $form_state);
+  }
+
+  /**
+   * Splits the extensions field into unique lowercase extensions.
+   *
+   * @return string[]
+   *   The extensions, without leading dots.
+   */
+  protected function parseExtensions(string $value): array {
+    $extensions = preg_split('/[\s,]+/', mb_strtolower($value), -1, PREG_SPLIT_NO_EMPTY);
+    return array_values(array_unique(array_map(fn(string $e) => ltrim($e, '.'), $extensions)));
   }
 
 }

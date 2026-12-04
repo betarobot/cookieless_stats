@@ -49,6 +49,17 @@ class SettingsFormTest extends BrowserTestBase {
   }
 
   /**
+   * Download extensions must be letters and digits.
+   */
+  public function testDownloadExtensionValidation(): void {
+    $this->drupalLogin($this->drupalCreateUser(['administer cookieless stats']));
+    $this->drupalGet(self::SETTINGS);
+    $this->submitForm(['download_extensions' => 'dmg tar.gz'], 'Save configuration');
+    $this->assertSession()->pageTextContains('"tar.gz" is not a file extension.');
+    $this->assertContains('dmg', $this->config('cookieless_stats.settings')->get('download_extensions'));
+  }
+
+  /**
    * The daily totals retention must be 0 or longer than the raw retention.
    */
   public function testRetentionOrdering(): void {
@@ -84,6 +95,7 @@ class SettingsFormTest extends BrowserTestBase {
       'excluded_paths' => "/foo/*\n/bar",
       'honor_gpc_dnt' => FALSE,
       'bot_patterns' => " Bot \n\n  crawl\n",
+      'download_extensions' => ' .DMG, zip  pdf zip',
       'visit_timeout' => 45,
       'raw_retention_days' => 7,
       'aggregate_retention_days' => 365,
@@ -96,6 +108,7 @@ class SettingsFormTest extends BrowserTestBase {
     $this->assertSame("/foo/*\n/bar", $config->get('excluded_paths'));
     $this->assertFalse($config->get('honor_gpc_dnt'));
     $this->assertSame(['Bot', 'crawl'], $config->get('bot_patterns'));
+    $this->assertSame(['dmg', 'zip', 'pdf'], $config->get('download_extensions'));
     $this->assertSame(45, $config->get('visit_timeout'));
     $this->assertSame(7, $config->get('raw_retention_days'));
     $this->assertSame(365, $config->get('aggregate_retention_days'));
@@ -110,6 +123,7 @@ class SettingsFormTest extends BrowserTestBase {
     $db = \Drupal::database();
     $db->insert('cookieless_stats_hit')->fields(['ts' => 1, 'day' => 20261115])->execute();
     $db->insert('cookieless_stats_visit')->fields(['day' => 20261115])->execute();
+    $db->insert('cookieless_stats_download')->fields(['day' => 20261115, 'file' => '/a.dmg'])->execute();
     $db->insert('cookieless_stats_daily')->fields(['day' => 20261115, 'dim' => 'page', 'dkey' => 'x'])->execute();
     $db->insert('cookieless_stats_node')->fields(['nid' => 5])->execute();
     \Drupal::service('cookieless_stats.salt')->current();
@@ -122,7 +136,7 @@ class SettingsFormTest extends BrowserTestBase {
 
     $this->assertSession()->addressEquals(self::SETTINGS);
     $this->assertSession()->pageTextContains('All statistics data has been purged.');
-    foreach (['hit', 'visit', 'daily', 'node'] as $table) {
+    foreach (['hit', 'visit', 'download', 'daily', 'node'] as $table) {
       $this->assertSame(0, (int) $db->query("SELECT COUNT(*) FROM {cookieless_stats_$table}")->fetchField(), $table);
     }
     $this->assertNull(\Drupal::state()->get('cookieless_stats.salt'));

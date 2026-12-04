@@ -47,7 +47,7 @@ class TrackerTest extends KernelTestBase {
   protected function setUp(): void {
     parent::setUp();
     $this->installSchema('cookieless_stats', [
-      'cookieless_stats_hit', 'cookieless_stats_visit', 'cookieless_stats_node',
+      'cookieless_stats_hit', 'cookieless_stats_visit', 'cookieless_stats_download', 'cookieless_stats_node',
     ]);
     $this->installConfig(['cookieless_stats', 'system']);
     $this->config('system.date')->set('timezone.default', 'Europe/Riga')->save();
@@ -299,6 +299,89 @@ class TrackerTest extends KernelTestBase {
       'encoded space' => ['/a%20b', '/a b'],
       'invalid utf8' => ['/%FF', ''],
       'long' => ['/' . str_repeat('a', 299), '/' . str_repeat('a', 254)],
+    ];
+  }
+
+  /**
+   * Builds a download beacon request.
+   */
+  protected function download(string $url, array $overrides = [], string $ua = self::UA): Request {
+    return $this->request($overrides + ['e' => 'd', 'd' => $url, 'p' => '/apps/localhostly'], $ua);
+  }
+
+  /**
+   * Returns the stored download rows.
+   */
+  protected function downloads(): array {
+    return $this->container->get('database')->select('cookieless_stats_download', 'd')->fields('d')->orderBy('did')->execute()->fetchAll();
+  }
+
+  /**
+   * A download beacon writes one download row and no hit or visit.
+   */
+  public function testDownload(): void {
+    $this->assertTrue($this->record($this->download('https://www.example.com/sites/default/files/apps/localhostly/Localhostly-1.2.dmg')));
+    $this->assertTrue($this->record($this->download('https://github.com/acme/tool/releases/download/v1/tool.zip')));
+    $rows = $this->downloads();
+    $this->assertCount(2, $rows);
+    $this->assertSame('/sites/default/files/apps/localhostly/localhostly-1.2.dmg', $rows[0]->file);
+    $this->assertSame('github.com/acme/tool/releases/download/v1/tool.zip', $rows[1]->file);
+    $this->assertSame(20260311, (int) $rows[0]->day);
+    $this->assertSame(32, strlen($rows[0]->visitor));
+    $this->assertSame(0, $this->rows('cookieless_stats_hit'));
+    $this->assertSame(0, $this->rows('cookieless_stats_visit'));
+  }
+
+  /**
+   * Download beacons are dropped like hits, and for untracked files.
+   */
+  public function testDownloadRejected(): void {
+    $url = 'http://example.com/files/app.dmg';
+    // Untracked extension, no extension, not http(s), missing URL.
+    $this->assertFalse($this->record($this->download('http://example.com/files/notes.txt')));
+    $this->assertFalse($this->record($this->download('http://example.com/files/app')));
+    $this->assertFalse($this->record($this->download('ftp://example.com/app.dmg')));
+    $this->assertFalse($this->record($this->request(['e' => 'd'])));
+    // Same checks as a page hit.
+    $this->assertFalse($this->record($this->download($url, ['s' => 'bad'])));
+    $this->assertFalse($this->record($this->download($url, [], 'Googlebot/2.1')));
+    $this->assertFalse($this->record($this->download($url, ['p' => '/admin/content'])));
+    // Download counting off.
+    $this->config('cookieless_stats.settings')->set('download_extensions', [])->save();
+    $this->assertFalse($this->record($this->download($url)));
+    $this->assertSame([], $this->downloads());
+  }
+
+  /**
+   * Download beacons share the flood limit of page hits.
+   */
+  public function testDownloadFlood(): void {
+    $this->config('cookieless_stats.settings')->set('flood_limit', 2)->save();
+    $this->assertTrue($this->record($this->request()));
+    $this->assertTrue($this->record($this->download('http://example.com/a.dmg')));
+    $this->assertFalse($this->record($this->download('http://example.com/a.dmg')));
+  }
+
+  /**
+   * Download URLs become keys: path here, host and path elsewhere.
+   */
+  #[DataProvider('downloadKeyProvider')]
+  public function testDownloadKey(string $url, string $expected): void {
+    $this->assertSame($expected, Tracker::downloadKey($url, 'www.example.com', ['dmg', 'zip']));
+  }
+
+  /**
+   * Data for testDownloadKey().
+   */
+  public static function downloadKeyProvider(): array {
+    return [
+      'own site' => ['https://example.com/files/App.DMG?v=2#x', '/files/app.dmg'],
+      'own site, www' => ['http://www.example.com/a%20b.zip', '/a b.zip'],
+      'other host' => ['https://CDN.Example.org/x/app.zip', 'cdn.example.org/x/app.zip'],
+      'untracked' => ['https://example.com/a.pdf', ''],
+      'extension only in query' => ['https://example.com/get?f=a.dmg', ''],
+      'no host' => ['/files/app.dmg', ''],
+      'javascript' => ['javascript:alert(1)//a.dmg', ''],
     ];
   }
 
