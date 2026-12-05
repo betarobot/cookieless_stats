@@ -42,7 +42,7 @@ toggle with the same numbers.
 
 ## Requirements
 
-- Drupal `^10.3 || ^11`, PHP 8.1 or later.
+- Drupal `^10.3 || ^11`, PHP 8.3 or later.
 - Core Node module.
 
 ## Installation

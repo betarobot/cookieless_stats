@@ -3,6 +3,7 @@ type: module
 description: 'Privacy-friendly traffic statistics without cookies, client-side storage, stored IP addresses or external services.'
 package: Statistics
 core_version_requirement: ^10.3 || ^11
+php: 8.3
 dependencies:
   - drupal:node
 configure: cookieless_stats.settings
