@@ -14,6 +14,9 @@ cookieless_stats.settings:
     honor_gpc_dnt:
       type: boolean
       label: 'Honor Global Privacy Control and Do Not Track'
+    require_engagement:
+      type: boolean
+      label: 'Count a page view only after the visitor engages'
     bot_patterns:
       type: sequence
       label: 'Lowercase User-Agent tokens identifying bots'

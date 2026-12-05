@@ -7,6 +7,7 @@ use Drupal\Tests\UnitTestCase;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
+use Symfony\Component\Yaml\Yaml;
 
 /**
  * Tests user agent classification.
@@ -96,6 +97,70 @@ class UserAgentTest extends UnitTestCase {
   public function testBlankPatternsAreIgnored(): void {
     $this->assertFalse(UserAgent::isBot(self::CHROME, ['', '  ']));
     $this->assertFalse(UserAgent::isBot(self::CHROME, []));
+  }
+
+  /**
+   * Returns the default bot patterns shipped in config/install.
+   */
+  protected static function defaultPatterns(): array {
+    return Yaml::parseFile(dirname(__DIR__, 3) . '/config/install/cookieless_stats.settings.yml')['bot_patterns'];
+  }
+
+  /**
+   * Data provider: crawler and client UAs the newer default tokens catch.
+   */
+  public static function newBotProvider(): array {
+    return [
+      'GoogleOther' => ['Mozilla/5.0 (compatible; GoogleOther)'],
+      'ChatGPT-User' => ['Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ChatGPT-User/1.0; +https://openai.com/bot)'],
+      'meta-externalagent' => ['meta-externalagent/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler)'],
+      'WhatsApp' => ['WhatsApp/2.23.20.0'],
+      'Perplexity-User' => ['Mozilla/5.0 (compatible; Perplexity-User/1.0)'],
+      'Guzzle' => ['GuzzleHttp/7'],
+      'Postman' => ['PostmanRuntime/7.36.0'],
+    ];
+  }
+
+  /**
+   * The default patterns catch the newer crawlers and clients.
+   *
+   * @dataProvider newBotProvider
+   */
+  #[DataProvider('newBotProvider')]
+  public function testNewDefaultTokensMatch(string $ua): void {
+    $this->assertTrue(UserAgent::isBot($ua, self::defaultPatterns()));
+  }
+
+  /**
+   * Data provider: real browsers, including in-app ones.
+   */
+  public static function realBrowserProvider(): array {
+    return [
+      'iPhone' => [self::IPHONE],
+      'iPad' => [self::IPAD],
+      'Android phone' => [self::ANDROID_PHONE],
+      'Android tablet' => [self::ANDROID_TABLET],
+      'Edge' => [self::EDGE],
+      'Opera' => [self::OPERA],
+      'Samsung' => [self::SAMSUNG],
+      'Firefox' => [self::FIREFOX],
+      'Chrome' => [self::CHROME],
+      'Safari Mac' => [self::SAFARI_MAC],
+      'Facebook in-app' => ['Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [FBAN/FBIOS;FBAV/440.0.0]'],
+      'Instagram in-app' => ['Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 300.0.0.0'],
+      'LinkedIn in-app' => ['Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [LinkedInApp]'],
+      'Android WebView' => ['Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0.0.0 Mobile Safari/537.36'],
+    ];
+  }
+
+  /**
+   * The default patterns never match a real browser.
+   *
+   * @dataProvider realBrowserProvider
+   */
+  #[DataProvider('realBrowserProvider')]
+  public function testDefaultPatternsSpareRealBrowsers(string $ua): void {
+    $this->assertFalse(UserAgent::isBot($ua, self::defaultPatterns()));
   }
 
 }

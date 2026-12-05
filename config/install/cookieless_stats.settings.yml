@@ -2,6 +2,7 @@ excluded_roles:
   - administrator
 excluded_paths: "/admin/*\n/user/*\n/batch*"
 honor_gpc_dnt: true
+require_engagement: false
 bot_patterns:
   - bot
   - crawl
@@ -26,6 +27,25 @@ bot_patterns:
   - phantomjs
   - axios
   - node-fetch
+  - googleother
+  - google-inspectiontool
+  - mediapartners-google
+  - feedfetcher
+  - chatgpt-user
+  - perplexity
+  - meta-externalagent
+  - meta-externalfetcher
+  - facebookcatalog
+  - whatsapp
+  - embedly
+  - iframely
+  - vercel
+  - httrack
+  - nutch
+  - ia_archiver
+  - qwantify
+  - guzzle
+  - postman
 endpoint_path: /_c/e
 visit_timeout: 30
 raw_retention_days: 2

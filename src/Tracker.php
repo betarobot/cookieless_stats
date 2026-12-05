@@ -103,7 +103,7 @@ class Tracker {
       return FALSE;
     }
 
-    $visitor = $this->accept($request, $config);
+    $visitor = $this->accept($request, $config, TRUE, $ctx['t'] . ':' . $ctx['k']);
     if ($visitor === NULL) {
       return FALSE;
     }
@@ -163,7 +163,7 @@ class Tracker {
    *   TRUE when a row was written.
    */
   public function recordDownload(Request $request, string $key): bool {
-    $visitor = $this->accept($request, $this->configFactory->get('cookieless_stats.settings'));
+    $visitor = $this->accept($request, $this->configFactory->get('cookieless_stats.settings'), FALSE, '');
     if ($visitor === NULL) {
       return FALSE;
     }
@@ -174,18 +174,22 @@ class Tracker {
   /**
    * Applies the checks every recorded request passes.
    *
-   * Privacy signals, bots, excluded roles and both flood limits. A request
+   * Privacy signals, bots (see RequestCheck), excluded roles and both flood
+   * limits. A beacon must also come from a page on this site. A request
    * that passes is registered with the flood control.
    *
    * @return string|null
    *   The visitor hash, or NULL when the request must not be recorded.
    */
-  protected function accept(Request $request, ImmutableConfig $config): ?string {
+  protected function accept(Request $request, ImmutableConfig $config, bool $beacon, string $page): ?string {
     if ($config->get('honor_gpc_dnt')
       && ($request->headers->get('Sec-GPC') === '1' || $request->headers->get('DNT') === '1')) {
+      $this->reject($request, $config, $page, 'privacy');
       return NULL;
     }
-    if (UserAgent::isBot((string) $request->headers->get('User-Agent', ''), (array) $config->get('bot_patterns'))) {
+    $reason = RequestCheck::reason($request, (array) $config->get('bot_patterns'), $beacon);
+    if ($reason !== NULL) {
+      $this->reject($request, $config, $page, $reason);
       return NULL;
     }
     if (array_intersect($this->currentUser->getRoles(), (array) $config->get('excluded_roles'))) {
@@ -196,17 +200,56 @@ class Tracker {
     $limit = (int) $config->get('flood_limit');
     $window = (int) $config->get('flood_window');
     if (!$this->flood->isAllowed('cookieless_stats.hit', $limit, $window, $visitor)) {
+      $this->reject($request, $config, $page, 'flood');
       return NULL;
     }
     // Many visitor hashes behind one IP (forged user agents) are limited by a
     // second check. The identifier is a salted hash, never the raw IP.
     $ip = $this->hasher->hashIp($request);
     if (!$this->flood->isAllowed('cookieless_stats.hit_ip', $limit * self::IP_FLOOD_FACTOR, $window, $ip)) {
+      $this->reject($request, $config, $page, 'flood');
       return NULL;
     }
     $this->flood->register('cookieless_stats.hit', $window, $visitor);
     $this->flood->register('cookieless_stats.hit_ip', $window, $ip);
     return $visitor;
+  }
+
+  /**
+   * Counts one filtered request for today, the page and the reason.
+   *
+   * Counting is capped per client address at the per-IP flood limit within
+   * the flood window, so a flood of rejected requests cannot turn into a
+   * flood of writes. Requests over the cap are dropped without a write.
+   *
+   * @param \Symfony\Component\HttpFoundation\Request $request
+   *   The rejected request.
+   * @param \Drupal\Core\Config\ImmutableConfig $config
+   *   The module settings.
+   * @param string $page
+   *   The page key from the signed page context, or '' for the download
+   *   route. Never the unsigned path, so forged paths cannot grow the table.
+   * @param string $reason
+   *   One of privacy, ua, headless, headers or flood.
+   */
+  protected function reject(Request $request, ImmutableConfig $config, string $page, string $reason): void {
+    $window = (int) $config->get('flood_window');
+    $ip = $this->hasher->hashIp($request);
+    if (!$this->flood->isAllowed('cookieless_stats.rejected', (int) $config->get('flood_limit') * self::IP_FLOOD_FACTOR, $window, $ip)) {
+      return;
+    }
+    $this->flood->register('cookieless_stats.rejected', $window, $ip);
+    $key = [
+      'day' => Range::dayOf($this->time->getRequestTime(), $this->timezone()),
+      'page' => $page,
+      'reason' => $reason,
+    ];
+    // COUNT is a function name, reserved under MySQL's IGNORE_SPACE: quote it.
+    $this->database->merge('cookieless_stats_rejected')
+      ->keys($key)
+      ->insertFields($key + ['count' => 1])
+      ->expression('count', '[count] + 1')
+      ->execute();
   }
 
   /**

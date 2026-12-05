@@ -63,7 +63,9 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
     $totals = $this->report->totals($range);
 
     $sections = [$this->trafficSection($range)];
-    $sections[] = $this->tableSection($this->t('Top pages'), 'page', $this->report->top($range, 'page'), 'pageviews');
+    $top = $this->report->top($range, 'page');
+    $sections[] = $this->tableSection($this->t('Top pages'), 'page', $top, 'pageviews', $this->report->filtered($range, array_column($top, 'dkey')));
+    $sections[] = $this->filteredSection($range);
     $sections[] = $this->tableSection($this->t('Landing pages'), 'page', $this->report->landings($range), 'entries');
     $sections[] = $this->tableSection($this->t('Exit pages'), 'page', $this->report->exits($range), 'exits');
     $sections[] = $this->tableSection($this->t('Top referrers'), 'referrer', $this->report->top($range, 'referrer'), 'visits');
@@ -149,7 +151,8 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
       $sections[] = $this->tableSection($this->t('Top pages'), 'page', $this->report->top($range, 'page', 10, 'pageviews', $prefix, $keys), 'pageviews');
       $sections[] = $this->tableSection($this->t('Landing pages'), 'page', $this->report->landings($range, $prefix, $keys), 'entries');
     }
-    return $this->build($range, $this->report->kpis($range, $dim, $dkey, $totals), $totals, $sections, $route, $params);
+    $filtered = $dim === 'page' ? ($this->report->filtered($range, [$dkey])[$dkey] ?? 0) : NULL;
+    return $this->build($range, $this->report->kpis($range, $dim, $dkey, $totals), $totals, $sections, $route, $params, $filtered);
   }
 
   /**
@@ -197,13 +200,19 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
    *   Rows as returned by Report::top().
    * @param string $metric
    *   The metric that is shown as the bar.
+   * @param int[]|null $filtered
+   *   Filtered bot requests keyed by dkey, as Report::filtered() returns
+   *   them, to show as a column; NULL for no column.
    */
-  protected function tableSection($title, string $dim, array $rows, string $metric): array {
+  protected function tableSection($title, string $dim, array $rows, string $metric, ?array $filtered = NULL): array {
     $rows = $this->labels->annotate($dim, $rows);
     $max = max(array_merge([0], array_column($rows, $metric)));
     $table_rows = [];
     foreach ($rows as $row) {
       $cells = [$this->labelCell($row), $row['pageviews'], $row['visitors']];
+      if ($filtered !== NULL) {
+        $cells[] = $filtered[$row['dkey']] ?? 0;
+      }
       if ($metric !== 'pageviews') {
         $cells[] = $row[$metric];
       }
@@ -211,6 +220,9 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
       $table_rows[] = $cells;
     }
     $header = [$this->t('Name'), $this->viewsHeader(), $this->t('Visitors')];
+    if ($filtered !== NULL) {
+      $header[] = $this->filteredHeader();
+    }
     if ($metric !== 'pageviews') {
       $header[] = $this->metricTitle($metric);
     }
@@ -224,6 +236,46 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
         '#empty' => $this->t('No data'),
       ],
     ];
+  }
+
+  /**
+   * Builds the table of pages with the most filtered bot requests.
+   */
+  protected function filteredSection(Range $range): array {
+    $filtered = $this->report->filtered($range, NULL, 10);
+    $views = array_column($this->report->top($range, 'page', count($filtered), 'pageviews', NULL, array_keys($filtered)), 'pageviews', 'dkey');
+    $rows = [];
+    foreach ($filtered as $dkey => $count) {
+      $rows[] = ['dkey' => (string) $dkey, 'filtered' => $count, 'pageviews' => (int) ($views[$dkey] ?? 0)];
+    }
+    $rows = $this->labels->annotate('page', $rows);
+    $max = max(array_merge([0], array_values($filtered)));
+    $table_rows = [];
+    foreach ($rows as $row) {
+      $table_rows[] = [
+        $this->labelCell($row),
+        $row['filtered'],
+        $row['pageviews'],
+        $this->barCell($row['filtered'], $max),
+      ];
+    }
+    return [
+      'title' => $this->t('Most filtered pages'),
+      'help' => $this->t('Requests rejected as bots: bot user agents, headless browsers, missing browser headers and the flood limit. Views count people only.'),
+      'content' => [
+        '#type' => 'table',
+        '#header' => [$this->t('Name'), $this->filteredHeader(), $this->viewsHeader(), ''],
+        '#rows' => $table_rows,
+        '#empty' => $this->t('Nothing filtered'),
+      ],
+    ];
+  }
+
+  /**
+   * Returns the header cell of the filtered column.
+   */
+  protected function filteredHeader(): array {
+    return ['data' => $this->t('Filtered'), 'title' => $this->t('Requests rejected as bots')];
   }
 
   /**
@@ -327,7 +379,7 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
   /**
    * Assembles the page.
    */
-  protected function build(Range $range, array $kpis, array $totals, array $sections, string $route, array $params): array {
+  protected function build(Range $range, array $kpis, array $totals, array $sections, string $route, array $params, ?int $filtered = NULL): array {
     $tiles = [];
     $labels = [
       'visitors' => $this->t('Visitors'),
@@ -343,6 +395,15 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
         'change' => $change === NULL ? $this->t('n/a') : sprintf('%+.1f%%', $change),
         'change_class' => $change === NULL || $change == 0 ? '' : ($change > 0 ? 'is-up' : 'is-down'),
         'description' => $key === 'visitors' ? $this->t('Sum of daily unique visitors (visitor-days).') : '',
+      ];
+    }
+    if ($filtered !== NULL) {
+      $tiles[] = [
+        'label' => $this->t('Filtered'),
+        'value' => $filtered,
+        'change' => '',
+        'change_class' => '',
+        'description' => $this->t('Requests rejected as bots, not counted in the figures above.'),
       ];
     }
     return [

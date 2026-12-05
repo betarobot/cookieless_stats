@@ -60,6 +60,7 @@ class RollupTest extends KernelTestBase {
       'cookieless_stats_download',
       'cookieless_stats_daily',
       'cookieless_stats_node',
+      'cookieless_stats_rejected',
     ]);
     $this->installConfig(['cookieless_stats', 'system']);
     $this->config('system.date')->set('timezone.default', 'Europe/Riga')->save();
@@ -83,6 +84,7 @@ class RollupTest extends KernelTestBase {
     $request = Request::create('http://example.com/_c/e', 'POST', [], [], [], [
       'HTTP_USER_AGENT' => $ua,
       'REMOTE_ADDR' => $ip,
+      'HTTP_ACCEPT_LANGUAGE' => 'en',
       'CONTENT_TYPE' => 'application/json',
     ], json_encode(['p' => $path, 'r' => $ref, 'c' => $c, 's' => $page->sign($c)]));
     $this->assertTrue($this->container->get('cookieless_stats.tracker')->record($request), $path);
@@ -383,6 +385,7 @@ class RollupTest extends KernelTestBase {
     $request = Request::create('http://example.com/_c/e', 'POST', [], [], [], [
       'HTTP_USER_AGENT' => self::DESKTOP,
       'REMOTE_ADDR' => $ip,
+      'HTTP_ACCEPT_LANGUAGE' => 'en',
       'CONTENT_TYPE' => 'application/json',
     ], json_encode(['e' => 'd', 'd' => $url, 'p' => '/a1', 'r' => '', 'c' => $c, 's' => $page->sign($c)]));
     $this->assertTrue($this->container->get('cookieless_stats.tracker')->record($request), $url);
@@ -421,6 +424,29 @@ class RollupTest extends KernelTestBase {
     $this->assertSame([1, 1, 0, 0, 0], $rows['download:/app.dmg']);
     $rollup->prune();
     $this->assertSame(0, $this->rows('cookieless_stats_download'));
+  }
+
+  /**
+   * Rejection counts follow the daily aggregate retention.
+   */
+  public function testPruneRejected(): void {
+    $db = $this->container->get('database');
+    foreach ([20251209, 20251210, 20260207, 20260208] as $day) {
+      $db->insert('cookieless_stats_rejected')
+        ->fields(['day' => $day, 'page' => 'node:1', 'reason' => 'ua', 'count' => 1])
+        ->execute();
+    }
+    $rollup = $this->container->get('cookieless_stats.rollup');
+    $this->config('cookieless_stats.settings')->set('aggregate_retention_days', 0)->save();
+    $rollup->prune();
+    // Kept forever setting still caps rejections at 90 days: 2025-12-10 stays.
+    $days = $db->select('cookieless_stats_rejected', 'r')->fields('r', ['day'])->orderBy('day')->execute()->fetchCol();
+    $this->assertSame(['20251210', '20260207', '20260208'], array_map('strval', $days));
+    // Today is 2026-03-10; 30 days back is 2026-02-08.
+    $this->config('cookieless_stats.settings')->set('aggregate_retention_days', 30)->save();
+    $rollup->prune();
+    $days = $db->select('cookieless_stats_rejected', 'r')->fields('r', ['day'])->execute()->fetchCol();
+    $this->assertSame(['20260208'], array_map('strval', $days));
   }
 
 }

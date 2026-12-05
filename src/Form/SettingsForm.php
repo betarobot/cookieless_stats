@@ -104,6 +104,12 @@ class SettingsForm extends ConfigFormBase {
       '#title' => $this->t('Honor Global Privacy Control and Do Not Track'),
       '#default_value' => $config->get('honor_gpc_dnt'),
     ];
+    $form['require_engagement'] = [
+      '#type' => 'checkbox',
+      '#title' => $this->t('Count a page view only after the visitor engages'),
+      '#description' => $this->t('Waits for a scroll, click, tap or key press, or for the page to be visible for 2 seconds. Filters bots that load pages without acting on them, but visitors who leave within 2 seconds without interacting are no longer counted, so numbers drop.'),
+      '#default_value' => (bool) $config->get('require_engagement'),
+    ];
     $form['bot_patterns'] = [
       '#type' => 'textarea',
       '#title' => $this->t('Bot patterns'),
@@ -217,6 +223,7 @@ class SettingsForm extends ConfigFormBase {
       ->set('excluded_roles', array_values(array_filter($form_state->getValue('excluded_roles'))))
       ->set('excluded_paths', trim((string) $form_state->getValue('excluded_paths')))
       ->set('honor_gpc_dnt', (bool) $form_state->getValue('honor_gpc_dnt'))
+      ->set('require_engagement', (bool) $form_state->getValue('require_engagement'))
       ->set('bot_patterns', $patterns)
       ->set('download_extensions', $this->parseExtensions((string) $form_state->getValue('download_extensions')))
       ->set('endpoint_path', $endpoint)

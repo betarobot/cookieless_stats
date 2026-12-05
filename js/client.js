@@ -2,7 +2,10 @@
  * @file
  * Sends one cookieless page-view beacon per page load, and one download
  * beacon per click on a link to a tracked file type. A prerendered page
- * sends its page view only once the visitor actually sees it.
+ * sends its page view only once the visitor actually sees it. Browsers driven
+ * by WebDriver (Puppeteer, Playwright, Selenium) send nothing. With the
+ * engagement gate on, the page view waits for the visitor to act or to have
+ * the page visible for a while.
  */
 
 ((Drupal, drupalSettings, once) => {
@@ -21,6 +24,65 @@
         keepalive: true,
         headers: { 'Content-Type': 'application/json' },
       });
+    }
+  }
+
+  /**
+   * Visible time after which a visitor counts as engaged, in milliseconds.
+   */
+  const ENGAGED_MS = 2000;
+
+  /**
+   * Runs the callback once the visitor engages with the page.
+   *
+   * Engaged means a scroll, pointer, touch or key event, or the page having
+   * been visible for ENGAGED_MS in total. The timer pauses while the page is
+   * hidden, so a background tab does not count by itself.
+   */
+  function whenEngaged(callback) {
+    const events = ['pointerdown', 'keydown', 'scroll', 'touchstart'];
+    const options = { passive: true, capture: true };
+    let remaining = ENGAGED_MS;
+    let started = 0;
+    let timer = null;
+    let done = false;
+
+    function pause() {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+        remaining -= Date.now() - started;
+      }
+    }
+    function finish() {
+      if (done) {
+        return;
+      }
+      done = true;
+      pause();
+      events.forEach((name) => window.removeEventListener(name, finish, options));
+      document.removeEventListener('visibilitychange', onVisibility);
+      callback();
+    }
+    function resume() {
+      if (timer === null && !done) {
+        started = Date.now();
+        timer = setTimeout(finish, Math.max(0, remaining));
+      }
+    }
+    function onVisibility() {
+      if (document.hidden) {
+        pause();
+      }
+      else {
+        resume();
+      }
+    }
+
+    events.forEach((name) => window.addEventListener(name, finish, options));
+    document.addEventListener('visibilitychange', onVisibility);
+    if (!document.hidden) {
+      resume();
     }
   }
 
@@ -46,13 +108,24 @@
         if (settings.dnt && (navigator.globalPrivacyControl === true || navigator.doNotTrack === '1')) {
           return;
         }
-        whenShown(() => {
+        if (navigator.webdriver === true) {
+          return;
+        }
+        const sendPageView = () => {
           send(settings.endpoint, {
             p: window.location.pathname,
             r: document.referrer,
             c: settings.ctx,
             s: settings.sig,
           });
+        };
+        whenShown(() => {
+          if (settings.eng) {
+            whenEngaged(sendPageView);
+          }
+          else {
+            sendPageView();
+          }
         });
 
         const extensions = settings.dl || [];

@@ -49,6 +49,7 @@ class DownloadRouteTest extends BrowserTestBase {
     return $this->getHttpClient()->get($this->buildUrl($path), [
       'allow_redirects' => FALSE,
       'http_errors' => FALSE,
+      'headers' => ['Accept-Language' => 'en'],
     ]);
   }
 

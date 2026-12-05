@@ -3,6 +3,7 @@
 namespace Drupal\Tests\cookieless_stats\Functional;
 
 use Drupal\Tests\BrowserTestBase;
+use Drupal\cookieless_stats\Range;
 use Drupal\Tests\block\Traits\BlockCreationTrait;
 use Drupal\views\Entity\View;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -42,6 +43,7 @@ class DashboardTest extends BrowserTestBase {
     $request = Request::create('http://example.com/_c/e', 'POST', [], [], [], [
       'HTTP_USER_AGENT' => self::UA,
       'REMOTE_ADDR' => $ip,
+      'HTTP_ACCEPT_LANGUAGE' => 'en',
       'CONTENT_TYPE' => 'application/json',
     ], json_encode(['p' => $path, 'r' => '', 'c' => $encoded, 's' => $page->sign($encoded)]));
     $this->assertTrue(\Drupal::service('cookieless_stats.tracker')->record($request));
@@ -131,6 +133,7 @@ class DashboardTest extends BrowserTestBase {
       $request = Request::create('http://example.com/_c/e', 'POST', [], [], [], [
         'HTTP_USER_AGENT' => self::UA,
         'REMOTE_ADDR' => $ip,
+        'HTTP_ACCEPT_LANGUAGE' => 'en',
         'CONTENT_TYPE' => 'application/json',
       ], json_encode(['e' => 'd', 'd' => 'http://example.com/files/App.dmg', 'p' => '/', 'c' => $encoded, 's' => $page->sign($encoded)]));
       $this->assertTrue(\Drupal::service('cookieless_stats.tracker')->record($request));
@@ -225,6 +228,50 @@ class DashboardTest extends BrowserTestBase {
     $this->assertSession()->statusCodeEquals(200);
     $this->drupalGet('/admin/reports/cookieless-stats', ['query' => ['from' => 'x', 'to' => '2026-01-01']]);
     $this->assertSession()->statusCodeEquals(200);
+  }
+
+  /**
+   * Filtered bot requests show per page next to human views.
+   */
+  public function testFilteredColumnAndSection(): void {
+    $this->drupalCreateContentType(['type' => 'article', 'name' => 'Article']);
+    $node = $this->drupalCreateNode(['type' => 'article', 'title' => 'Crawled Post']);
+    $quiet = $this->drupalCreateNode(['type' => 'article', 'title' => 'Bots Only']);
+    $this->hit(['t' => 'node', 'k' => (string) $node->id(), 'b' => 'article'], '/node/1');
+    $tz = (string) $this->config('system.date')->get('timezone.default') ?: 'UTC';
+    $today = Range::dayOf(\Drupal::time()->getRequestTime(), $tz);
+    $db = \Drupal::database();
+    $rejected = [
+      ['node:' . $node->id(), 'ua', 5],
+      ['node:' . $quiet->id(), 'headers', 8],
+      ['node:' . $node->id(), 'privacy', 40],
+    ];
+    foreach ($rejected as [$page, $reason, $count]) {
+      $db->insert('cookieless_stats_rejected')
+        ->fields(['day' => $today, 'page' => $page, 'reason' => $reason, 'count' => $count])
+        ->execute();
+    }
+
+    $this->drupalLogin($this->drupalCreateUser(['view cookieless stats', 'access content']));
+    $this->drupalGet('/admin/reports/cookieless-stats');
+    $top = '//section[h2[text()="Top pages"]]//table';
+    $this->assertSession()->elementExists('xpath', $top . '//th[text()="Filtered"]');
+    $row = $this->assertSession()->elementExists('xpath', $top . '//tr[td[1][contains(., "Crawled Post")]]');
+    $this->assertSame('5', trim($row->findAll('css', 'td')[3]->getText()));
+
+    $most = '//section[h2[text()="Most filtered pages"]]//table';
+    $rows = $this->getSession()->getPage()->findAll('xpath', $most . '//tbody/tr');
+    $this->assertCount(2, $rows);
+    $this->assertStringContainsString('Bots Only', $rows[0]->getText());
+    $cells = $rows[0]->findAll('css', 'td');
+    $this->assertSame('8', trim($cells[1]->getText()));
+    $this->assertSame('0', trim($cells[2]->getText()));
+    $cells = $rows[1]->findAll('css', 'td');
+    $this->assertSame('5', trim($cells[1]->getText()));
+    $this->assertSame('1', trim($cells[2]->getText()));
+
+    $this->drupalGet('/node/' . $node->id() . '/stats');
+    $this->assertSession()->elementTextEquals('xpath', '//div[@class="cls-kpi"][div[@class="cls-kpi__label"][text()="Filtered"]]/div[@class="cls-kpi__value"]', '5');
   }
 
 }

@@ -48,6 +48,7 @@ class TrackerTest extends KernelTestBase {
     parent::setUp();
     $this->installSchema('cookieless_stats', [
       'cookieless_stats_hit', 'cookieless_stats_visit', 'cookieless_stats_download', 'cookieless_stats_node',
+      'cookieless_stats_rejected',
     ]);
     $this->installConfig(['cookieless_stats', 'system']);
     $this->config('system.date')->set('timezone.default', 'Europe/Riga')->save();
@@ -57,14 +58,16 @@ class TrackerTest extends KernelTestBase {
   /**
    * Builds a beacon request.
    */
-  protected function request(array $overrides = [], string $ua = self::UA, ?string $raw = NULL, string $ip = '203.0.113.5'): Request {
+  protected function request(array $overrides = [], string $ua = self::UA, ?string $raw = NULL, string $ip = '203.0.113.5', array $server = []): Request {
     $page = $this->container->get('cookieless_stats.page_context');
     $ctx = $page->encode(['t' => 'node', 'k' => '7', 'b' => 'article', 'f' => 0]);
     $payload = $overrides + ['p' => '/Blog/Post/', 'r' => '', 'c' => $ctx, 's' => $page->sign($ctx)];
-    return Request::create('http://example.com/_c/e', 'POST', [], [], [], [
+    return Request::create('http://example.com/_c/e', 'POST', [], [], [], $server + [
       'HTTP_USER_AGENT' => $ua,
       'REMOTE_ADDR' => $ip,
       'CONTENT_TYPE' => 'application/json',
+      'HTTP_ACCEPT_LANGUAGE' => 'en-US,en;q=0.9',
+      'HTTP_SEC_FETCH_SITE' => 'same-origin',
     ], $raw ?? json_encode($payload));
   }
 
@@ -392,6 +395,7 @@ class TrackerTest extends KernelTestBase {
     return Request::create('http://example.com/dl/apps/x/app.dmg', 'GET', [], [], [], [
       'HTTP_USER_AGENT' => $ua,
       'REMOTE_ADDR' => '203.0.113.5',
+      'HTTP_ACCEPT_LANGUAGE' => 'en',
     ]);
   }
 
@@ -450,6 +454,127 @@ class TrackerTest extends KernelTestBase {
     $state->set('cookieless_stats.private_ip_seen', self::NOW - 3600);
     $this->record($this->request([], self::UA, NULL, '10.0.0.1'));
     $this->assertSame(self::NOW, $state->get('cookieless_stats.private_ip_seen'));
+  }
+
+  /**
+   * A beacon without Accept-Language is treated as a bot.
+   */
+  public function testMissingAcceptLanguage(): void {
+    $this->assertFalse($this->record($this->request([], self::UA, NULL, '203.0.113.5', ['HTTP_ACCEPT_LANGUAGE' => ''])));
+    $this->assertSame(0, $this->rows('cookieless_stats_hit'));
+  }
+
+  /**
+   * A beacon sent from another site is rejected.
+   */
+  public function testCrossSiteBeacon(): void {
+    $this->assertFalse($this->record($this->request([], self::UA, NULL, '203.0.113.5', ['HTTP_SEC_FETCH_SITE' => 'cross-site'])));
+    $this->assertSame(0, $this->rows('cookieless_stats_hit'));
+  }
+
+  /**
+   * A headless browser is caught by its client hint despite a normal UA.
+   */
+  public function testHeadlessClientHint(): void {
+    $this->assertFalse($this->record($this->request([], self::UA, NULL, '203.0.113.5', ['HTTP_SEC_CH_UA' => '"HeadlessChrome";v="120"'])));
+    $this->assertSame(0, $this->rows('cookieless_stats_hit'));
+  }
+
+  /**
+   * A download link followed from another site still counts.
+   */
+  public function testRecordDownloadAllowsCrossSite(): void {
+    $tracker = $this->container->get('cookieless_stats.tracker');
+    $request = $this->routeRequest();
+    $request->headers->set('Sec-Fetch-Site', 'cross-site');
+    $this->assertTrue($tracker->recordDownload($request, '/files/apps/x/app.dmg'));
+    $this->assertCount(1, $this->downloads());
+    $request = $this->routeRequest();
+    $request->headers->remove('Accept-Language');
+    $this->assertFalse($tracker->recordDownload($request, '/files/apps/x/app.dmg'));
+    $this->assertCount(1, $this->downloads());
+  }
+
+  /**
+   * Returns today's rejection counts keyed by "page/reason".
+   */
+  protected function rejected(): array {
+    $counts = [];
+    foreach ($this->container->get('database')->select('cookieless_stats_rejected', 'r')->fields('r')->execute() as $row) {
+      $this->assertSame(20260311, (int) $row->day);
+      $counts[$row->page . '/' . $row->reason] = (int) $row->count;
+    }
+    ksort($counts);
+    return $counts;
+  }
+
+  /**
+   * Rejections are counted per signed page and reason.
+   */
+  public function testRejectionsCountedPerPage(): void {
+    $bot = 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)';
+    $this->record($this->request([], $bot));
+    $this->record($this->request([], $bot, NULL, '203.0.113.6'));
+    $this->record($this->request([], self::UA, NULL, '203.0.113.5', ['HTTP_ACCEPT_LANGUAGE' => '']));
+    $this->record($this->request([], self::UA, NULL, '203.0.113.5', ['HTTP_SEC_GPC' => '1']));
+    $this->assertSame(['node:7/headers' => 1, 'node:7/privacy' => 1, 'node:7/ua' => 2], $this->rejected());
+    $this->assertSame(0, $this->rows('cookieless_stats_hit'));
+  }
+
+  /**
+   * The page comes from the signed context, never from the forgeable path.
+   */
+  public function testRejectionUsesSignedPageNotPath(): void {
+    for ($i = 1; $i <= 5; $i++) {
+      $this->record($this->request(['p' => '/forged/' . $i], 'Googlebot/2.1'));
+    }
+    $this->assertSame(['node:7/ua' => 5], $this->rejected());
+  }
+
+  /**
+   * A hit over the flood limit is counted as a flood rejection.
+   */
+  public function testFloodRejectionCounted(): void {
+    $this->config('cookieless_stats.settings')->set('flood_limit', 2)->save();
+    $this->assertTrue($this->record($this->request()));
+    $this->assertTrue($this->record($this->request()));
+    $this->assertFalse($this->record($this->request()));
+    $this->assertSame(['node:7/flood' => 1], $this->rejected());
+  }
+
+  /**
+   * Excluded roles and paths are configuration, not traffic: not counted.
+   */
+  public function testExcludedRoleAndPathNotCounted(): void {
+    $account = $this->createMock('Drupal\Core\Session\AccountInterface');
+    $account->method('getRoles')->willReturn(['authenticated', 'administrator']);
+    $this->container->set('current_user', $account);
+    $this->assertFalse($this->record($this->request(['p' => '/admin/content'], 'Googlebot/2.1')));
+    $this->assertFalse($this->record($this->request()));
+    $this->assertSame([], $this->rejected());
+  }
+
+  /**
+   * Rejections on the download route have no page.
+   */
+  public function testDownloadRouteRejectionUnattributed(): void {
+    $this->assertFalse($this->container->get('cookieless_stats.tracker')->recordDownload($this->routeRequest('Googlebot/2.1'), '/files/apps/x/app.dmg'));
+    $this->assertSame(['/ua' => 1], $this->rejected());
+  }
+
+  /**
+   * Rejection writes per client address are capped within the flood window.
+   */
+  public function testRejectionCountingBounded(): void {
+    // The cap is the per-IP flood limit: 1 x IP_FLOOD_FACTOR = 5.
+    $this->config('cookieless_stats.settings')->set('flood_limit', 1)->save();
+    for ($i = 0; $i < 12; $i++) {
+      $this->assertFalse($this->record($this->request([], 'Googlebot/2.1')));
+    }
+    $this->assertSame(['node:7/ua' => Tracker::IP_FLOOD_FACTOR], $this->rejected());
+    // Another address is counted on its own.
+    $this->record($this->request([], 'Googlebot/2.1', NULL, '203.0.113.77'));
+    $this->assertSame(['node:7/ua' => Tracker::IP_FLOOD_FACTOR + 1], $this->rejected());
   }
 
 }

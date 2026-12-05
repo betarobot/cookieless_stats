@@ -13,6 +13,11 @@ use Drupal\Core\Database\Connection;
 class Rollup {
 
   /**
+   * The most days filtered-request counts are kept.
+   */
+  const REJECTED_RETENTION_DAYS = 90;
+
+  /**
    * Constructs a Rollup.
    */
   public function __construct(
@@ -195,6 +200,14 @@ class Rollup {
         ->condition('day', Range::addDays($today, -$aggregate), '<')
         ->execute();
     }
+
+    // Rejection counts are not capped per day like the daily table, so they
+    // never outlive REJECTED_RETENTION_DAYS, even when aggregates are kept
+    // forever.
+    $rejected = $aggregate > 0 ? min($aggregate, self::REJECTED_RETENTION_DAYS) : self::REJECTED_RETENTION_DAYS;
+    $this->database->delete('cookieless_stats_rejected')
+      ->condition('day', Range::addDays($today, -$rejected), '<')
+      ->execute();
   }
 
 }

@@ -155,7 +155,7 @@ class SettingsFormTest extends BrowserTestBase {
         'c' => $settings['ctx'],
         's' => $settings['sig'],
       ]),
-      'headers' => ['Content-Type' => 'application/json'],
+      'headers' => ['Content-Type' => 'application/json', 'Accept-Language' => 'en'],
       'http_errors' => FALSE,
     ]);
     $this->assertSame(204, $response->getStatusCode());
@@ -187,6 +187,25 @@ class SettingsFormTest extends BrowserTestBase {
     }
     $this->assertNull(\Drupal::state()->get('cookieless_stats.salt'));
     $this->assertNull(\Drupal::state()->get('cookieless_stats.last_error'));
+  }
+
+  /**
+   * The engagement gate is off by default and reaches page settings.
+   */
+  public function testRequireEngagement(): void {
+    $this->drupalCreateContentType(['type' => 'page']);
+    $node = $this->drupalCreateNode(['type' => 'page', 'title' => 'Hello']);
+    $this->drupalGet($node->toUrl());
+    $this->assertFalse($this->getDrupalSettings()['cookielessStats']['eng']);
+
+    $this->drupalLogin($this->drupalCreateUser(['administer cookieless stats']));
+    $this->drupalGet(self::SETTINGS);
+    $this->assertSession()->checkboxNotChecked('require_engagement');
+    $this->submitForm(['require_engagement' => TRUE], 'Save configuration');
+    $this->assertTrue($this->config('cookieless_stats.settings')->get('require_engagement'));
+    $this->drupalLogout();
+    $this->drupalGet($node->toUrl());
+    $this->assertTrue($this->getDrupalSettings()['cookielessStats']['eng']);
   }
 
 }

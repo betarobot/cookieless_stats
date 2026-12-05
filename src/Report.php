@@ -31,6 +31,11 @@ class Report {
   const KEY_CHUNK = 1000;
 
   /**
+   * Rejection reasons that mark a bot. Privacy is a person opting out.
+   */
+  const BOT_REASONS = ['ua', 'headless', 'headers', 'flood'];
+
+  /**
    * Live days (today and pending), resolved lazily once per instance.
    *
    * @var int[]|null
@@ -199,6 +204,44 @@ class Report {
     }
     usort($rows, fn(array $a, array $b) => [$b[$metric], $a['dkey']] <=> [$a[$metric], $b['dkey']]);
     return array_slice($rows, 0, max(0, $limit));
+  }
+
+  /**
+   * Returns filtered bot requests per page.
+   *
+   * @param \Drupal\cookieless_stats\Range $r
+   *   The range.
+   * @param string[]|null $pages
+   *   When given, only these page keys.
+   * @param int $limit
+   *   The most pages to return; 0 for all.
+   *
+   * @return int[]
+   *   Counts keyed by page key, highest first, then by key. Requests on the
+   *   download route have no page and are left out.
+   */
+  public function filtered(Range $r, ?array $pages = NULL, int $limit = 0): array {
+    if ($pages === []) {
+      return [];
+    }
+    $counts = [];
+    foreach ($pages === NULL ? [NULL] : array_chunk(array_values(array_unique($pages)), self::KEY_CHUNK) as $chunk) {
+      $query = $this->database->select('cookieless_stats_rejected', 'r')
+        ->condition('r.day', [$r->from, $r->to], 'BETWEEN')
+        ->condition('r.reason', self::BOT_REASONS, 'IN')
+        ->condition('r.page', '', '<>');
+      if ($chunk !== NULL) {
+        $query->condition('r.page', $chunk, 'IN');
+      }
+      $query->addField('r', 'page');
+      $query->addExpression('SUM([r].[count])', 'total');
+      $query->groupBy('r.page');
+      foreach ($query->execute() as $row) {
+        $counts[(string) $row->page] = (int) $row->total;
+      }
+    }
+    uksort($counts, fn(string $a, string $b) => [$counts[$b], $a] <=> [$counts[$a], $b]);
+    return $limit > 0 ? array_slice($counts, 0, $limit, TRUE) : $counts;
   }
 
   /**

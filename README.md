@@ -29,6 +29,10 @@ It provides:
   weekday by hour heatmap.
 - Download counts: clicks on links to tracked file types (for example
   `.dmg` or `.zip`), per file, on this site or elsewhere.
+- Bot filtering: crawlers, scripts and headless browsers are not counted.
+  The dashboard shows how many requests were filtered per page next to the
+  human pageviews, and the status report sums them by reason for the last 7
+  days.
 - A dashboard at `/admin/reports/cookieless-stats` with charts, drill-down
   reports and a "Stats" tab on each node.
 - Per-node counters exposed to Views.
@@ -59,7 +63,15 @@ Settings are at `/admin/config/system/cookieless-stats`
   `/user/*`, `/batch*`).
 - Honor Global Privacy Control and Do Not Track (default: on). When on, the
   beacon does not send anything for visitors who have either signal set.
-- Bot patterns: case-insensitive tokens matched against the user agent.
+- Count a page view only after the visitor engages (default: off). When on,
+  the page view waits for a scroll, click, tap or key press, or for the page
+  to be visible for 2 seconds. This filters bots that load pages without
+  acting on them, but visitors who leave sooner without interacting are not
+  counted, so numbers drop: they become engaged pageviews.
+- Bot patterns: case-insensitive tokens matched against the user agent. The
+  defaults cover search crawlers, AI fetchers, link previewers, uptime
+  monitors and common HTTP libraries. Module updates append new default
+  tokens a site does not have yet and keep the site's own edits.
 - Download file extensions (default: `7z apk appimage deb dmg exe gz iso msi
   pkg rar rpm tgz xz zip`). Clicks on links to these files are counted as
   downloads. Empty turns download counting off.
@@ -103,8 +115,12 @@ limits will be wrong.
    timezone or other device traits.
 3. The endpoint always answers `204` with an empty body. It silently drops a
    hit when the payload is malformed or over 4 KB, the signature is wrong, the
-   user agent looks like a bot, the user has an excluded role, the path is
-   excluded, or the flood limit is exceeded.
+   request looks automated, the user has an excluded role, the path is
+   excluded, or the flood limit is exceeded. A request looks automated when
+   its user agent matches a bot pattern, its `Sec-CH-UA` client hint names a
+   headless browser, it has no `Accept-Language` header (every browser sends
+   one), or, for a beacon, its `Sec-Fetch-Site` header is present and is not
+   `same-origin`.
 4. Otherwise it computes a visitor hash, assigns the hit to a visit and writes
    one hit row.
 5. When a visitor clicks (or middle-clicks) a link whose path ends in a
@@ -195,6 +211,21 @@ only the top 1000 `path` keys (by pageviews), `referrer` keys (by visits) and
 `download` keys (by downloads) are kept; the rest is summed into one row with
 the key `(other)`.
 
+Filtered requests, table `cookieless_stats_rejected` (kept for the aggregate
+retention period, but never more than 90 days): `day`, `page`, `reason`,
+`count`. `page` is the page key
+from the signed page context (as the `page` dimension), empty for the download
+route. `reason` is `privacy` (a privacy signal), `ua` (bot user agent),
+`headless` (headless browser client hint), `headers` (missing
+`Accept-Language`, or a beacon from another site) or `flood`. The dashboard's
+"Filtered" figures sum all reasons except `privacy`, which is a person opting
+out, not a bot. Excluded roles and paths are not counted. Counting is capped
+per client address at the per-IP flood limit within the flood window, so a
+flood of rejected requests does not become a flood of writes. If more requests
+are rejected for missing browser headers than are counted on a day (at least
+20), the status report warns that a proxy or CDN may be stripping
+`Accept-Language`.
+
 Per-node counters, table `cookieless_stats_node`: `nid`, `total_views`,
 `views_7d`, `views_30d`, `visitors_30d`, `last_viewed`.
 
@@ -252,7 +283,12 @@ not emulated.
   within 30 minutes with no referrer merge. A visit crossing midnight splits.
   Visitors over a range are visitor-days, not true unique people.
 - Stats can be inflated by anyone who sends fake beacons, like any
-  client-side analytics.
+  client-side analytics. Bot filtering uses headers, which a determined bot
+  can copy from a real browser; it stops crawlers, scripts and default
+  headless browsers, not targeted fakes.
+- Browsers driven by WebDriver (Puppeteer, Playwright, Selenium) are skipped
+  in the browser, so they never reach the server and do not appear in the
+  filtered counts.
 - Concurrent hits can occasionally create duplicate visits.
 - The daily rollup runs in PHP memory. It is comfortable up to roughly
   20-30k hits per day with a 128 MB memory_limit.

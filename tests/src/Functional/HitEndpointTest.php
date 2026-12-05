@@ -35,7 +35,11 @@ class HitEndpointTest extends BrowserTestBase {
   protected function post(string $body, array $headers = []) {
     return $this->getHttpClient()->post($this->buildUrl(Url::fromRoute('cookieless_stats.hit')), [
       'body' => $body,
-      'headers' => $headers + ['Content-Type' => 'application/json', 'User-Agent' => self::UA],
+      'headers' => $headers + [
+        'Content-Type' => 'application/json',
+        'Accept-Language' => 'en',
+        'User-Agent' => self::UA,
+      ],
       'http_errors' => FALSE,
     ]);
   }
@@ -72,7 +76,7 @@ class HitEndpointTest extends BrowserTestBase {
     $payload = $this->payload();
     $response = $this->getHttpClient()->post($this->buildUrl('/cookieless-stats/hit'), [
       'body' => $payload,
-      'headers' => ['Content-Type' => 'application/json', 'User-Agent' => self::UA],
+      'headers' => ['Content-Type' => 'application/json', 'Accept-Language' => 'en', 'User-Agent' => self::UA],
       'http_errors' => FALSE,
     ]);
     $this->assertSame(404, $response->getStatusCode());

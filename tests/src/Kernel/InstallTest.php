@@ -29,6 +29,7 @@ class InstallTest extends KernelTestBase {
       'cookieless_stats_download',
       'cookieless_stats_daily',
       'cookieless_stats_node',
+      'cookieless_stats_rejected',
     ]);
     $this->installConfig(['cookieless_stats']);
   }
@@ -64,7 +65,7 @@ class InstallTest extends KernelTestBase {
     $this->installConfig(['system']);
     $this->container->get('module_handler')->loadInclude('cookieless_stats', 'install');
     $time = $this->container->get('datetime.time')->getRequestTime();
-    $this->assertSame([], cookieless_stats_requirements('runtime'));
+    $this->assertSame(['cookieless_stats_filtered'], array_keys(cookieless_stats_requirements('runtime')));
 
     $state = $this->container->get('state');
     $state->set('cookieless_stats.last_error', [
@@ -84,7 +85,64 @@ class InstallTest extends KernelTestBase {
       'class' => 'RuntimeException',
       'message' => 'old',
     ]);
-    $this->assertSame([], cookieless_stats_requirements('runtime'));
+    $this->assertSame(['cookieless_stats_filtered'], array_keys(cookieless_stats_requirements('runtime')));
+  }
+
+  /**
+   * Update 10003 creates the rejection table once.
+   */
+  public function testUpdate10003(): void {
+    $schema = $this->container->get('database')->schema();
+    $this->assertTrue($schema->tableExists('cookieless_stats_rejected'));
+    $this->container->get('module_handler')->loadInclude('cookieless_stats', 'install');
+    $this->assertSame(['day', 'page', 'reason'], cookieless_stats_schema()['cookieless_stats_rejected']['primary key']);
+    cookieless_stats_update_10003();
+    $schema->dropTable('cookieless_stats_rejected');
+    cookieless_stats_update_10003();
+    $this->assertTrue($schema->tableExists('cookieless_stats_rejected'));
+  }
+
+  /**
+   * Update 10004 appends only the missing new bot tokens.
+   */
+  public function testUpdateAppendsMissingPatternsOnly(): void {
+    $this->container->get('module_handler')->loadInclude('cookieless_stats', 'install');
+    $config = $this->config('cookieless_stats.settings');
+    $config->set('bot_patterns', ['bot', 'MyCustomAgent', 'GoogleOther'])->save();
+    cookieless_stats_update_10004();
+    $patterns = $this->config('cookieless_stats.settings')->get('bot_patterns');
+    $this->assertSame(['bot', 'MyCustomAgent', 'GoogleOther'], array_slice($patterns, 0, 3));
+    $this->assertNotContains('googleother', $patterns);
+    foreach (_cookieless_stats_bot_patterns_10004() as $token) {
+      $this->assertSame(1, count(array_filter($patterns, fn($p) => strcasecmp($p, $token) === 0)), $token);
+    }
+    cookieless_stats_update_10004();
+    $this->assertSame($patterns, $this->config('cookieless_stats.settings')->get('bot_patterns'));
+  }
+
+  /**
+   * The install default holds every token the update adds.
+   */
+  public function testDefaultHoldsUpdateTokens(): void {
+    $this->container->get('module_handler')->loadInclude('cookieless_stats', 'install');
+    $defaults = $this->config('cookieless_stats.settings')->get('bot_patterns');
+    foreach (_cookieless_stats_bot_patterns_10004() as $token) {
+      $this->assertContains($token, $defaults);
+    }
+  }
+
+  /**
+   * Update 10005 adds the engagement gate switched off.
+   */
+  public function testUpdate10005(): void {
+    $this->container->get('module_handler')->loadInclude('cookieless_stats', 'install');
+    $this->assertFalse($this->config('cookieless_stats.settings')->get('require_engagement'));
+    $this->config('cookieless_stats.settings')->clear('require_engagement')->save();
+    cookieless_stats_update_10005();
+    $this->assertFalse($this->config('cookieless_stats.settings')->get('require_engagement'));
+    $this->config('cookieless_stats.settings')->set('require_engagement', TRUE)->save();
+    cookieless_stats_update_10005();
+    $this->assertTrue($this->config('cookieless_stats.settings')->get('require_engagement'));
   }
 
 }

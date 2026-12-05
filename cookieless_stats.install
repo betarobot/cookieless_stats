@@ -7,6 +7,7 @@
 
 use Drupal\Core\Extension\Requirement\RequirementSeverity;
 use Drupal\Core\Hook\Attribute\LegacyRequirementsHook;
+use Drupal\cookieless_stats\Range;
 
 /**
  * Implements hook_schema().
@@ -92,6 +93,26 @@ function cookieless_stats_schema(): array {
     ],
   ];
 
+  $schema['cookieless_stats_rejected'] = [
+    'description' => 'Requests filtered as automated or opted out, counted per day, page and reason.',
+    'fields' => [
+      'day' => ['type' => 'int', 'not null' => TRUE, 'default' => 0, 'description' => 'YYYYMMDD in the site timezone.'],
+      'page' => [
+        'type' => 'varchar',
+        'length' => 255,
+        'not null' => TRUE,
+        'default' => '',
+        'description' => 'Page key from the signed page context, as the daily page dimension; empty for the download route.',
+      ],
+      'reason' => ['type' => 'varchar', 'length' => 16, 'not null' => TRUE, 'default' => ''],
+      'count' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+    ],
+    'primary key' => ['day', 'page', 'reason'],
+    'indexes' => [
+      'day' => ['day'],
+    ],
+  ];
+
   $schema['cookieless_stats_daily'] = [
     'description' => 'Long-lived daily aggregates per dimension.',
     'fields' => [
@@ -165,7 +186,7 @@ function cookieless_stats_uninstall(): void {
   $database = \Drupal::database();
   if ($database->schema()->tableExists('flood')) {
     $database->delete('flood')
-      ->condition('event', ['cookieless_stats.hit', 'cookieless_stats.hit_ip'], 'IN')
+      ->condition('event', ['cookieless_stats.hit', 'cookieless_stats.hit_ip', 'cookieless_stats.rejected'], 'IN')
       ->execute();
   }
 }
@@ -198,6 +219,75 @@ function cookieless_stats_update_10002(): void {
 }
 
 /**
+ * Adds the table that counts filtered requests per day, page and reason.
+ */
+function cookieless_stats_update_10003(): void {
+  $schema = \Drupal::database()->schema();
+  if (!$schema->tableExists('cookieless_stats_rejected')) {
+    $schema->createTable('cookieless_stats_rejected', cookieless_stats_schema()['cookieless_stats_rejected']);
+  }
+}
+
+/**
+ * Adds newer crawlers, AI fetchers and HTTP clients to the bot patterns.
+ *
+ * Only tokens the site does not have yet are appended; the site's own
+ * patterns and removals are kept.
+ */
+function cookieless_stats_update_10004(): void {
+  $config = \Drupal::configFactory()->getEditable('cookieless_stats.settings');
+  $patterns = (array) $config->get('bot_patterns');
+  $present = array_map(fn($p) => strtolower(trim((string) $p)), $patterns);
+  foreach (_cookieless_stats_bot_patterns_10004() as $token) {
+    if (!in_array($token, $present, TRUE)) {
+      $patterns[] = $token;
+      $present[] = $token;
+    }
+  }
+  $config->set('bot_patterns', $patterns)->save();
+}
+
+/**
+ * Returns the bot tokens added by update 10004, in default order.
+ *
+ * @return string[]
+ *   Lowercase tokens, also listed in config/install.
+ */
+function _cookieless_stats_bot_patterns_10004(): array {
+  return [
+    'googleother',
+    'google-inspectiontool',
+    'mediapartners-google',
+    'feedfetcher',
+    'chatgpt-user',
+    'perplexity',
+    'meta-externalagent',
+    'meta-externalfetcher',
+    'facebookcatalog',
+    'whatsapp',
+    'embedly',
+    'iframely',
+    'vercel',
+    'httrack',
+    'nutch',
+    'ia_archiver',
+    'qwantify',
+    'guzzle',
+    'postman',
+  ];
+}
+
+/**
+ * Adds the optional engagement gate, switched off.
+ */
+function cookieless_stats_update_10005(): void {
+  $config = \Drupal::configFactory()->getEditable('cookieless_stats.settings');
+  if ($config->get('require_engagement') === NULL) {
+    $config->set('require_engagement', FALSE)->save();
+  }
+}
+
+/**
  * Implements hook_requirements().
  */
 #[LegacyRequirementsHook]
@@ -224,6 +314,23 @@ function cookieless_stats_requirements(string $phase): array {
       'description' => t("If the site is behind a proxy or load balancer, configure \$settings['reverse_proxy'] in settings.php. Otherwise all visitors share one address and are undercounted. This is expected on a local development site."),
     ];
   }
+  if (_cookieless_stats_headers_stripped()) {
+    $requirements['cookieless_stats_headers'] = [
+      'title' => t('Cookieless Stats'),
+      'severity' => $warning,
+      'value' => t('Most of today\'s traffic arrives without browser headers.'),
+      'description' => t('More requests were rejected today for missing browser headers than were counted. A proxy, cache or CDN in front of the site may be removing the Accept-Language header, and then real visitors are not counted. Check that the header reaches PHP, or remove the rule that strips it.'),
+    ];
+  }
+  $filtered = _cookieless_stats_filtered_summary();
+  if ($filtered !== NULL) {
+    $requirements['cookieless_stats_filtered'] = [
+      'title' => t('Cookieless Stats'),
+      'severity' => class_exists(RequirementSeverity::class) ? RequirementSeverity::Info : REQUIREMENT_INFO,
+      'value' => t('Requests filtered in the last 7 days'),
+      'description' => $filtered,
+    ];
+  }
   $error = \Drupal::state()->get('cookieless_stats.last_error');
   if (is_array($error) && (int) ($error['time'] ?? 0) > \Drupal::time()->getRequestTime() - 86400) {
     $requirements['cookieless_stats_error'] = [
@@ -238,4 +345,68 @@ function cookieless_stats_requirements(string $phase): array {
     ];
   }
   return $requirements;
+}
+
+/**
+ * Summarises the last 7 days of filtered requests by reason.
+ *
+ * @return string|null
+ *   The summary, or NULL before update 10003 created the table.
+ */
+function _cookieless_stats_filtered_summary(): ?string {
+  $database = \Drupal::database();
+  if (!$database->schema()->tableExists('cookieless_stats_rejected')) {
+    return NULL;
+  }
+  $tz = (string) \Drupal::config('system.date')->get('timezone.default') ?: 'UTC';
+  $today = Range::dayOf(\Drupal::time()->getRequestTime(), $tz);
+  $query = $database->select('cookieless_stats_rejected', 'r')
+    ->condition('r.day', Range::addDays($today, -6), '>=');
+  $query->addField('r', 'reason');
+  $query->addExpression('SUM([r].[count])', 'total');
+  $query->groupBy('r.reason');
+  $totals = $query->execute()->fetchAllKeyed();
+  $labels = [
+    'privacy' => fn(int $n) => t('@n with a privacy signal', ['@n' => $n]),
+    'ua' => fn(int $n) => t('@n bot user agents', ['@n' => $n]),
+    'headless' => fn(int $n) => t('@n headless browsers', ['@n' => $n]),
+    'headers' => fn(int $n) => t('@n without normal browser headers', ['@n' => $n]),
+    'flood' => fn(int $n) => t('@n over the flood limit', ['@n' => $n]),
+  ];
+  $parts = [];
+  foreach ($labels as $reason => $label) {
+    $n = (int) ($totals[$reason] ?? 0);
+    if ($n > 0) {
+      $parts[] = (string) $label($n);
+    }
+  }
+  return $parts ? implode(', ', $parts) . '.' : (string) t('Nothing filtered.');
+}
+
+/**
+ * Checks whether today's header rejections outnumber today's counted hits.
+ *
+ * At least 20 rejections are needed, so ordinary bot traffic on a quiet day
+ * does not raise the warning.
+ */
+function _cookieless_stats_headers_stripped(): bool {
+  $database = \Drupal::database();
+  $schema = $database->schema();
+  if (!$schema->tableExists('cookieless_stats_rejected') || !$schema->tableExists('cookieless_stats_hit')) {
+    return FALSE;
+  }
+  $tz = (string) \Drupal::config('system.date')->get('timezone.default') ?: 'UTC';
+  $today = Range::dayOf(\Drupal::time()->getRequestTime(), $tz);
+  $query = $database->select('cookieless_stats_rejected', 'r')
+    ->condition('r.day', $today)
+    ->condition('r.reason', 'headers');
+  $query->addExpression('SUM([r].[count])', 'total');
+  $rejected = (int) $query->execute()->fetchField();
+  if ($rejected < 20) {
+    return FALSE;
+  }
+  $hits = (int) $database->select('cookieless_stats_hit', 'h')
+    ->condition('h.day', $today)
+    ->countQuery()->execute()->fetchField();
+  return $rejected > $hits;
 }
