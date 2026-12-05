@@ -132,7 +132,8 @@ class PageContextTest extends KernelTestBase {
     $service->attach($attachments);
     $this->assertContains('cookieless_stats/beacon', $attachments['#attached']['library']);
     $settings = $attachments['#attached']['drupalSettings']['cookielessStats'];
-    $this->assertSame('/cookieless-stats/hit', $settings['endpoint']);
+    $this->assertSame('/_c/e', $settings['endpoint']);
+    $this->assertSame('/dl/', $settings['dlr']);
     $this->assertTrue($settings['dnt']);
     $this->assertContains('dmg', $settings['dl']);
     $this->assertTrue($this->container->get('cookieless_stats.page_context')->verify($settings['ctx'], $settings['sig']));

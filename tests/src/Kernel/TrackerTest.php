@@ -61,7 +61,7 @@ class TrackerTest extends KernelTestBase {
     $page = $this->container->get('cookieless_stats.page_context');
     $ctx = $page->encode(['t' => 'node', 'k' => '7', 'b' => 'article', 'f' => 0]);
     $payload = $overrides + ['p' => '/Blog/Post/', 'r' => '', 'c' => $ctx, 's' => $page->sign($ctx)];
-    return Request::create('http://example.com/cookieless-stats/hit', 'POST', [], [], [], [
+    return Request::create('http://example.com/_c/e', 'POST', [], [], [], [
       'HTTP_USER_AGENT' => $ua,
       'REMOTE_ADDR' => $ip,
       'CONTENT_TYPE' => 'application/json',
@@ -383,6 +383,73 @@ class TrackerTest extends KernelTestBase {
       'no host' => ['/files/app.dmg', ''],
       'javascript' => ['javascript:alert(1)//a.dmg', ''],
     ];
+  }
+
+  /**
+   * Builds a download route request.
+   */
+  protected function routeRequest(string $ua = self::UA): Request {
+    return Request::create('http://example.com/dl/apps/x/app.dmg', 'GET', [], [], [], [
+      'HTTP_USER_AGENT' => $ua,
+      'REMOTE_ADDR' => '203.0.113.5',
+    ]);
+  }
+
+  /**
+   * A server-side download passes the same checks as a beacon.
+   */
+  public function testRecordDownload(): void {
+    $this->config('cookieless_stats.settings')->set('flood_limit', 1)->save();
+    $tracker = $this->container->get('cookieless_stats.tracker');
+    $this->assertTrue($tracker->recordDownload($this->routeRequest(), '/files/apps/x/app.dmg'));
+    $rows = $this->downloads();
+    $this->assertCount(1, $rows);
+    $this->assertSame('/files/apps/x/app.dmg', $rows[0]->file);
+    $this->assertSame(20260311, (int) $rows[0]->day);
+    $this->assertSame(32, strlen($rows[0]->visitor));
+    $this->assertSame(0, $this->rows('cookieless_stats_hit'));
+    $this->assertSame(0, $this->rows('cookieless_stats_visit'));
+
+    $this->assertFalse($tracker->recordDownload($this->routeRequest('Googlebot/2.1'), '/files/apps/x/app.dmg'));
+    $gpc = $this->routeRequest();
+    $gpc->headers->set('Sec-GPC', '1');
+    $this->assertFalse($tracker->recordDownload($gpc, '/files/apps/x/app.dmg'));
+    // The flood limit of 1 is used up by the first download.
+    $this->assertFalse($tracker->recordDownload($this->routeRequest(), '/files/apps/x/app.dmg'));
+    $this->assertCount(1, $this->downloads());
+  }
+
+  /**
+   * Hits from private or loopback addresses are flagged with a timestamp.
+   */
+  public function testPrivateClientIpFlagged(): void {
+    $state = $this->container->get('state');
+    foreach (['10.0.0.1', '127.0.0.1', '::1'] as $ip) {
+      $state->delete('cookieless_stats.private_ip_seen');
+      $this->assertTrue($this->record($this->request([], self::UA . " $ip", NULL, $ip)), $ip);
+      $this->assertSame(self::NOW, $state->get('cookieless_stats.private_ip_seen'), $ip);
+    }
+  }
+
+  /**
+   * Hits from public addresses leave the flag unset.
+   */
+  public function testPublicClientIpNotFlagged(): void {
+    $this->assertTrue($this->record($this->request()));
+    $this->assertNull($this->container->get('state')->get('cookieless_stats.private_ip_seen'));
+  }
+
+  /**
+   * The flag is rewritten at most once an hour.
+   */
+  public function testPrivateIpFlagThrottled(): void {
+    $state = $this->container->get('state');
+    $state->set('cookieless_stats.private_ip_seen', self::NOW - 600);
+    $this->record($this->request([], self::UA, NULL, '10.0.0.1'));
+    $this->assertSame(self::NOW - 600, $state->get('cookieless_stats.private_ip_seen'));
+    $state->set('cookieless_stats.private_ip_seen', self::NOW - 3600);
+    $this->record($this->request([], self::UA, NULL, '10.0.0.1'));
+    $this->assertSame(self::NOW, $state->get('cookieless_stats.private_ip_seen'));
   }
 
 }

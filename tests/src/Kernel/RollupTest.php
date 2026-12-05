@@ -80,7 +80,7 @@ class RollupTest extends KernelTestBase {
     $this->setNow($ts);
     $page = $this->container->get('cookieless_stats.page_context');
     $c = $page->encode($ctx);
-    $request = Request::create('http://example.com/cookieless-stats/hit', 'POST', [], [], [], [
+    $request = Request::create('http://example.com/_c/e', 'POST', [], [], [], [
       'HTTP_USER_AGENT' => $ua,
       'REMOTE_ADDR' => $ip,
       'CONTENT_TYPE' => 'application/json',
@@ -380,7 +380,7 @@ class RollupTest extends KernelTestBase {
     $this->setNow($ts);
     $page = $this->container->get('cookieless_stats.page_context');
     $c = $page->encode(['t' => 'node', 'k' => '12', 'b' => 'article', 'f' => 0]);
-    $request = Request::create('http://example.com/cookieless-stats/hit', 'POST', [], [], [], [
+    $request = Request::create('http://example.com/_c/e', 'POST', [], [], [], [
       'HTTP_USER_AGENT' => self::DESKTOP,
       'REMOTE_ADDR' => $ip,
       'CONTENT_TYPE' => 'application/json',

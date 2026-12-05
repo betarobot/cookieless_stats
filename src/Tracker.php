@@ -4,10 +4,12 @@ namespace Drupal\cookieless_stats;
 
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Core\Config\ConfigFactoryInterface;
+use Drupal\Core\Config\ImmutableConfig;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Flood\FloodInterface;
 use Drupal\Core\Path\PathMatcherInterface;
 use Drupal\Core\Session\AccountInterface;
+use Drupal\Core\State\StateInterface;
 use Drupal\path_alias\AliasManagerInterface;
 use Symfony\Component\HttpFoundation\Request;
 
@@ -27,6 +29,11 @@ class Tracker {
   const IP_FLOOD_FACTOR = 5;
 
   /**
+   * Minimum seconds between two writes of the private address flag.
+   */
+  const PRIVATE_IP_FLAG_INTERVAL = 3600;
+
+  /**
    * Constructs a Tracker.
    */
   public function __construct(
@@ -39,6 +46,7 @@ class Tracker {
     protected AccountInterface $currentUser,
     protected TimeInterface $time,
     protected PathMatcherInterface $pathMatcher,
+    protected StateInterface $state,
     protected ?AliasManagerInterface $aliasManager = NULL,
   ) {}
 
@@ -54,10 +62,6 @@ class Tracker {
   public function record(Request $request): bool {
     // Reject a declared oversized body before reading it.
     if ((int) $request->headers->get('Content-Length', '0') > self::MAX_BODY) {
-      return FALSE;
-    }
-    if ($this->configFactory->get('cookieless_stats.settings')->get('honor_gpc_dnt')
-      && ($request->headers->get('Sec-GPC') === '1' || $request->headers->get('DNT') === '1')) {
       return FALSE;
     }
     $body = $request->getContent();
@@ -91,13 +95,6 @@ class Tracker {
         return FALSE;
       }
     }
-    $ua = (string) $request->headers->get('User-Agent', '');
-    if (UserAgent::isBot($ua, (array) $config->get('bot_patterns'))) {
-      return FALSE;
-    }
-    if (array_intersect($this->currentUser->getRoles(), (array) $config->get('excluded_roles'))) {
-      return FALSE;
-    }
     $path = self::normalizePath($p);
     if ($path === '') {
       return FALSE;
@@ -106,35 +103,20 @@ class Tracker {
       return FALSE;
     }
 
-    $visitor = $this->hasher->hash($request);
-    $limit = (int) $config->get('flood_limit');
-    $window = (int) $config->get('flood_window');
-    if (!$this->flood->isAllowed('cookieless_stats.hit', $limit, $window, $visitor)) {
+    $visitor = $this->accept($request, $config);
+    if ($visitor === NULL) {
       return FALSE;
     }
-    // Many visitor hashes behind one IP (forged user agents) are limited by a
-    // second check. The identifier is a salted hash, never the raw IP.
-    $ip = $this->hasher->hashIp($request);
-    if (!$this->flood->isAllowed('cookieless_stats.hit_ip', $limit * self::IP_FLOOD_FACTOR, $window, $ip)) {
-      return FALSE;
-    }
-    $this->flood->register('cookieless_stats.hit', $window, $visitor);
-    $this->flood->register('cookieless_stats.hit_ip', $window, $ip);
-
-    $now = $this->time->getRequestTime();
-    $tz = (string) $this->configFactory->get('system.date')->get('timezone.default') ?: 'UTC';
-    $day = Range::dayOf($now, $tz);
-    $hour = (int) (new \DateTimeImmutable('@' . $now))->setTimezone(new \DateTimeZone($tz))->format('G');
-
     if ($file !== NULL) {
-      $this->database->insert('cookieless_stats_download')->fields([
-        'ts' => $now,
-        'day' => $day,
-        'visitor' => $visitor,
-        'file' => $file,
-      ])->execute();
+      $this->insertDownload($visitor, $file);
       return TRUE;
     }
+
+    $ua = (string) $request->headers->get('User-Agent', '');
+    $now = $this->time->getRequestTime();
+    $tz = $this->timezone();
+    $day = Range::dayOf($now, $tz);
+    $hour = (int) (new \DateTimeImmutable('@' . $now))->setTimezone(new \DateTimeZone($tz))->format('G');
 
     [$ref_host, $ref_path] = $this->parseReferrer($r, $request->getHost());
     $device = UserAgent::device($ua);
@@ -167,6 +149,102 @@ class Tracker {
         ->execute();
     }
     return TRUE;
+  }
+
+  /**
+   * Records a download served by the download route.
+   *
+   * @param \Symfony\Component\HttpFoundation\Request $request
+   *   The download request.
+   * @param string $key
+   *   The stored file key, as Tracker::downloadKey() builds it.
+   *
+   * @return bool
+   *   TRUE when a row was written.
+   */
+  public function recordDownload(Request $request, string $key): bool {
+    $visitor = $this->accept($request, $this->configFactory->get('cookieless_stats.settings'));
+    if ($visitor === NULL) {
+      return FALSE;
+    }
+    $this->insertDownload($visitor, $key);
+    return TRUE;
+  }
+
+  /**
+   * Applies the checks every recorded request passes.
+   *
+   * Privacy signals, bots, excluded roles and both flood limits. A request
+   * that passes is registered with the flood control.
+   *
+   * @return string|null
+   *   The visitor hash, or NULL when the request must not be recorded.
+   */
+  protected function accept(Request $request, ImmutableConfig $config): ?string {
+    if ($config->get('honor_gpc_dnt')
+      && ($request->headers->get('Sec-GPC') === '1' || $request->headers->get('DNT') === '1')) {
+      return NULL;
+    }
+    if (UserAgent::isBot((string) $request->headers->get('User-Agent', ''), (array) $config->get('bot_patterns'))) {
+      return NULL;
+    }
+    if (array_intersect($this->currentUser->getRoles(), (array) $config->get('excluded_roles'))) {
+      return NULL;
+    }
+    $this->flagPrivateClientIp($request);
+    $visitor = $this->hasher->hash($request);
+    $limit = (int) $config->get('flood_limit');
+    $window = (int) $config->get('flood_window');
+    if (!$this->flood->isAllowed('cookieless_stats.hit', $limit, $window, $visitor)) {
+      return NULL;
+    }
+    // Many visitor hashes behind one IP (forged user agents) are limited by a
+    // second check. The identifier is a salted hash, never the raw IP.
+    $ip = $this->hasher->hashIp($request);
+    if (!$this->flood->isAllowed('cookieless_stats.hit_ip', $limit * self::IP_FLOOD_FACTOR, $window, $ip)) {
+      return NULL;
+    }
+    $this->flood->register('cookieless_stats.hit', $window, $visitor);
+    $this->flood->register('cookieless_stats.hit_ip', $window, $ip);
+    return $visitor;
+  }
+
+  /**
+   * Notes when the client address is private or loopback.
+   *
+   * Behind an unconfigured reverse proxy every request seems to come from the
+   * proxy, so all visitors share one address. Only a timestamp is stored, for
+   * the status report.
+   */
+  protected function flagPrivateClientIp(Request $request): void {
+    $ip = (string) $request->getClientIp();
+    if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== FALSE) {
+      return;
+    }
+    $now = $this->time->getRequestTime();
+    if ($now - (int) $this->state->get('cookieless_stats.private_ip_seen', 0) >= self::PRIVATE_IP_FLAG_INTERVAL) {
+      $this->state->set('cookieless_stats.private_ip_seen', $now);
+    }
+  }
+
+  /**
+   * Writes one download row.
+   */
+  protected function insertDownload(string $visitor, string $file): void {
+    $now = $this->time->getRequestTime();
+    $this->database->insert('cookieless_stats_download')->fields([
+      'ts' => $now,
+      'day' => Range::dayOf($now, $this->timezone()),
+      'visitor' => $visitor,
+      'file' => $file,
+    ])->execute();
+  }
+
+  /**
+   * Returns the site timezone.
+   */
+  protected function timezone(): string {
+    return (string) $this->configFactory->get('system.date')->get('timezone.default') ?: 'UTC';
   }
 
   /**

@@ -1,7 +1,8 @@
 /**
  * @file
  * Sends one cookieless page-view beacon per page load, and one download
- * beacon per click on a link to a tracked file type.
+ * beacon per click on a link to a tracked file type. A prerendered page
+ * sends its page view only once the visitor actually sees it.
  */
 
 ((Drupal, drupalSettings, once) => {
@@ -23,6 +24,18 @@
     }
   }
 
+  /**
+   * Runs the callback now, or once a prerendered page is shown.
+   */
+  function whenShown(callback) {
+    if (document.prerendering) {
+      document.addEventListener('prerenderingchange', callback, { once: true });
+    }
+    else {
+      callback();
+    }
+  }
+
   Drupal.behaviors.cookielessStats = {
     attach() {
       once('cookieless-stats', 'html').forEach(() => {
@@ -33,11 +46,13 @@
         if (settings.dnt && (navigator.globalPrivacyControl === true || navigator.doNotTrack === '1')) {
           return;
         }
-        send(settings.endpoint, {
-          p: window.location.pathname,
-          r: document.referrer,
-          c: settings.ctx,
-          s: settings.sig,
+        whenShown(() => {
+          send(settings.endpoint, {
+            p: window.location.pathname,
+            r: document.referrer,
+            c: settings.ctx,
+            s: settings.sig,
+          });
         });
 
         const extensions = settings.dl || [];
@@ -59,6 +74,10 @@
             return;
           }
           if ((url.protocol !== 'https:' && url.protocol !== 'http:') || !pattern.test(url.pathname)) {
+            return;
+          }
+          // The download route counts these itself.
+          if (settings.dlr && url.origin === window.location.origin && url.pathname.startsWith(settings.dlr)) {
             return;
           }
           send(settings.endpoint, {

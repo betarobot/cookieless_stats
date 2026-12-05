@@ -58,11 +58,12 @@ class PageAttachments {
     $json = $this->pageContext->encode($this->pageContext->build());
     $attachments['#attached']['library'][] = 'cookieless_stats/beacon';
     $attachments['#attached']['drupalSettings']['cookielessStats'] = [
-      'endpoint' => Url::fromUserInput('/cookieless-stats/hit')->toString(),
+      'endpoint' => Url::fromRoute('cookieless_stats.hit')->toString(),
       'ctx' => $json,
       'sig' => $this->pageContext->sign($json),
       'dnt' => (bool) $config->get('honor_gpc_dnt'),
       'dl' => array_values((array) $config->get('download_extensions')),
+      'dlr' => Url::fromRoute('cookieless_stats.download')->toString() . '/',
     ];
   }
 

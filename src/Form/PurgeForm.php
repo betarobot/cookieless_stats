@@ -97,6 +97,7 @@ class PurgeForm extends ConfirmFormBase {
     $this->state->deleteMultiple([
       'cookieless_stats.salt',
       'cookieless_stats.last_error',
+      'cookieless_stats.private_ip_seen',
     ]);
     if ($nids) {
       $this->invalidator->invalidateTags(array_map(

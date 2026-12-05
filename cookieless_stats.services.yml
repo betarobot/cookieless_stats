@@ -16,7 +16,15 @@ services:
     arguments: ['@database', '@config.factory']
   cookieless_stats.tracker:
     class: Drupal\cookieless_stats\Tracker
-    arguments: ['@database', '@config.factory', '@cookieless_stats.visitor_hasher', '@cookieless_stats.page_context', '@cookieless_stats.visit_resolver', '@flood', '@current_user', '@datetime.time', '@path.matcher', '@?path_alias.manager']
+    arguments: ['@database', '@config.factory', '@cookieless_stats.visitor_hasher', '@cookieless_stats.page_context', '@cookieless_stats.visit_resolver', '@flood', '@current_user', '@datetime.time', '@path.matcher', '@state', '@?path_alias.manager']
+  cookieless_stats.error_recorder:
+    class: Drupal\cookieless_stats\ErrorRecorder
+    arguments: ['@state', '@datetime.time']
+  cookieless_stats.download_path_processor:
+    class: Drupal\cookieless_stats\PathProcessor\DownloadPathProcessor
+    arguments: ['@config.factory']
+    tags:
+      - { name: path_processor_inbound, priority: 200 }
   cookieless_stats.aggregator:
     class: Drupal\cookieless_stats\Aggregator
     arguments: ['@database']
@@ -31,3 +39,8 @@ services:
   cookieless_stats.labels:
     class: Drupal\cookieless_stats\LabelResolver
     arguments: ['@entity_type.manager', '@config.factory']
+  cookieless_stats.route_subscriber:
+    class: Drupal\cookieless_stats\Routing\RouteSubscriber
+    arguments: ['@config.factory', '@state', '@cache_tags.invalidator', '@router.builder']
+    tags:
+      - { name: event_subscriber }

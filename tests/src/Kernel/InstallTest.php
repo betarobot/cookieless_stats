@@ -61,6 +61,7 @@ class InstallTest extends KernelTestBase {
    * The status report warns about a recent error only.
    */
   public function testRequirementsWarnOnRecentError(): void {
+    $this->installConfig(['system']);
     $this->container->get('module_handler')->loadInclude('cookieless_stats', 'install');
     $time = $this->container->get('datetime.time')->getRequestTime();
     $this->assertSame([], cookieless_stats_requirements('runtime'));

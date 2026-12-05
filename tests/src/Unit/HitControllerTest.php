@@ -6,6 +6,7 @@ use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Core\State\StateInterface;
 use Drupal\Tests\UnitTestCase;
 use Drupal\cookieless_stats\Controller\HitController;
+use Drupal\cookieless_stats\ErrorRecorder;
 use Drupal\cookieless_stats\Tracker;
 use Symfony\Component\HttpFoundation\Request;
 
@@ -22,7 +23,7 @@ class HitControllerTest extends UnitTestCase {
   protected function controller(StateInterface $state, TimeInterface $time, ?\Throwable $e = NULL): HitController {
     $tracker = $this->createStub(Tracker::class);
     $tracker->method('record')->willThrowException($e ?? new \RuntimeException('boom'));
-    return new HitController($tracker, $state, $time);
+    return new HitController($tracker, new ErrorRecorder($state, $time));
   }
 
   /**
@@ -62,7 +63,7 @@ class HitControllerTest extends UnitTestCase {
 
     foreach ([0, 60, 3599, 3600] as $offset) {
       $now = 10000 + $offset;
-      $response = $controller->collect(Request::create('/cookieless-stats/hit', 'POST'));
+      $response = $controller->collect(Request::create('/_c/e', 'POST'));
       $this->assertSame(204, $response->getStatusCode());
       $this->assertSame('', $response->getContent());
     }
@@ -78,9 +79,10 @@ class HitControllerTest extends UnitTestCase {
    * Tests that the controller has no logger, which would record the IP.
    */
   public function testNoLoggerDependency(): void {
-    $parameters = (new \ReflectionClass(HitController::class))->getConstructor()->getParameters();
-    foreach ($parameters as $parameter) {
-      $this->assertStringNotContainsString('Logger', (string) $parameter->getType());
+    foreach ([HitController::class, ErrorRecorder::class] as $class) {
+      foreach ((new \ReflectionClass($class))->getConstructor()->getParameters() as $parameter) {
+        $this->assertStringNotContainsString('Logger', (string) $parameter->getType());
+      }
     }
   }
 
@@ -93,7 +95,7 @@ class HitControllerTest extends UnitTestCase {
     $state->method('set')->willThrowException(new \RuntimeException('db down'));
     $time = $this->createStub(TimeInterface::class);
     $time->method('getRequestTime')->willReturn(10000);
-    $response = $this->controller($state, $time)->collect(Request::create('/cookieless-stats/hit', 'POST'));
+    $response = $this->controller($state, $time)->collect(Request::create('/_c/e', 'POST'));
     $this->assertSame(204, $response->getStatusCode());
     $this->assertSame('', $response->getContent());
   }

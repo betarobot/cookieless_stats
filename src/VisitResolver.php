@@ -106,6 +106,12 @@ class VisitResolver {
           return $candidate;
         }
       }
+      // An internal referrer means the visitor came from this site: continue
+      // the most recently active visit even when the referrer page was not
+      // tracked or has left the recent paths.
+      if ($candidates) {
+        return $candidates[0];
+      }
     }
     return NULL;
   }

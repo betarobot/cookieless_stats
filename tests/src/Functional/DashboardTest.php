@@ -39,7 +39,7 @@ class DashboardTest extends BrowserTestBase {
   protected function hit(array $ctx, string $path, string $ip = '203.0.113.5'): void {
     $page = \Drupal::service('cookieless_stats.page_context');
     $encoded = $page->encode($ctx + ['f' => 0]);
-    $request = Request::create('http://example.com/cookieless-stats/hit', 'POST', [], [], [], [
+    $request = Request::create('http://example.com/_c/e', 'POST', [], [], [], [
       'HTTP_USER_AGENT' => self::UA,
       'REMOTE_ADDR' => $ip,
       'CONTENT_TYPE' => 'application/json',
@@ -128,7 +128,7 @@ class DashboardTest extends BrowserTestBase {
     $page = \Drupal::service('cookieless_stats.page_context');
     $encoded = $page->encode(['t' => 'route', 'k' => 'x', 'b' => '', 'f' => 1]);
     foreach (['203.0.113.5', '203.0.113.6', '203.0.113.6'] as $ip) {
-      $request = Request::create('http://example.com/cookieless-stats/hit', 'POST', [], [], [], [
+      $request = Request::create('http://example.com/_c/e', 'POST', [], [], [], [
         'HTTP_USER_AGENT' => self::UA,
         'REMOTE_ADDR' => $ip,
         'CONTENT_TYPE' => 'application/json',

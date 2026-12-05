@@ -159,6 +159,8 @@ function cookieless_stats_uninstall(): void {
   \Drupal::state()->deleteMultiple([
     'cookieless_stats.salt',
     'cookieless_stats.last_error',
+    'cookieless_stats.private_ip_seen',
+    'cookieless_stats.endpoint_built',
   ]);
   $database = \Drupal::database();
   if ($database->schema()->tableExists('flood')) {
@@ -185,6 +187,17 @@ function cookieless_stats_update_10001(): void {
 }
 
 /**
+ * Moves the beacon endpoint to a neutral path that ad blockers do not match.
+ */
+function cookieless_stats_update_10002(): void {
+  $config = \Drupal::configFactory()->getEditable('cookieless_stats.settings');
+  if ($config->get('endpoint_path') === NULL) {
+    // Saving rebuilds the router, see Routing\RouteSubscriber.
+    $config->set('endpoint_path', '/_c/e')->save();
+  }
+}
+
+/**
  * Implements hook_requirements().
  */
 #[LegacyRequirementsHook]
@@ -193,11 +206,29 @@ function cookieless_stats_requirements(string $phase): array {
   if ($phase !== 'runtime') {
     return $requirements;
   }
+  $warning = class_exists(RequirementSeverity::class) ? RequirementSeverity::Warning : REQUIREMENT_WARNING;
+  if (!\Drupal::config('system.performance')->get('js.preprocess')) {
+    $requirements['cookieless_stats_js_aggregation'] = [
+      'title' => t('Cookieless Stats'),
+      'severity' => $warning,
+      'value' => t('JavaScript aggregation is off.'),
+      'description' => t('Script URLs then contain the module name, which some ad blockers block, and visits go uncounted. Turn on aggregation under Performance.'),
+    ];
+  }
+  $private_ip_seen = (int) \Drupal::state()->get('cookieless_stats.private_ip_seen', 0);
+  if ($private_ip_seen > \Drupal::time()->getRequestTime() - 86400) {
+    $requirements['cookieless_stats_client_ip'] = [
+      'title' => t('Cookieless Stats'),
+      'severity' => $warning,
+      'value' => t('Recent hits came from a private or loopback address.'),
+      'description' => t("If the site is behind a proxy or load balancer, configure \$settings['reverse_proxy'] in settings.php. Otherwise all visitors share one address and are undercounted. This is expected on a local development site."),
+    ];
+  }
   $error = \Drupal::state()->get('cookieless_stats.last_error');
   if (is_array($error) && (int) ($error['time'] ?? 0) > \Drupal::time()->getRequestTime() - 86400) {
     $requirements['cookieless_stats_error'] = [
       'title' => t('Cookieless Stats'),
-      'severity' => class_exists(RequirementSeverity::class) ? RequirementSeverity::Warning : REQUIREMENT_WARNING,
+      'severity' => $warning,
       'value' => t('Recording a hit failed recently.'),
       'description' => t('@time: @class: @message', [
         '@time' => \Drupal::service('date.formatter')->format((int) $error['time'], 'custom', 'Y-m-d H:i'),

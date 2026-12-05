@@ -18,7 +18,7 @@ class SettingsFormTest extends BrowserTestBase {
   /**
    * {@inheritdoc}
    */
-  protected static $modules = ['cookieless_stats', 'node'];
+  protected static $modules = ['cookieless_stats', 'node', 'page_cache'];
 
   /**
    * {@inheritdoc}
@@ -114,6 +114,52 @@ class SettingsFormTest extends BrowserTestBase {
     $this->assertSame(365, $config->get('aggregate_retention_days'));
     $this->assertSame(50, $config->get('flood_limit'));
     $this->assertSame(300, $config->get('flood_window'));
+  }
+
+  /**
+   * The endpoint path must be a safe, unused path.
+   */
+  public function testEndpointPathValidation(): void {
+    $this->drupalLogin($this->drupalCreateUser(['administer cookieless stats']));
+    foreach (['cs', '/has space', '/node/add', '/admin/x', '/x/', '/Upper'] as $bad) {
+      $this->drupalGet(self::SETTINGS);
+      $this->submitForm(['endpoint_path' => $bad], 'Save configuration');
+      $this->assertSession()->pageTextNotContains('The configuration options have been saved.');
+      $this->assertSame('/_c/e', $this->config('cookieless_stats.settings')->get('endpoint_path'), $bad);
+    }
+    $this->drupalGet(self::SETTINGS);
+    $this->submitForm(['endpoint_path' => '/_px'], 'Save configuration');
+    $this->assertSession()->pageTextContains('The configuration options have been saved.');
+    $this->assertSame('/_px', $this->config('cookieless_stats.settings')->get('endpoint_path'));
+  }
+
+  /**
+   * A changed endpoint reaches newly rendered pages and accepts hits.
+   */
+  public function testEndpointChangeUpdatesPageSettings(): void {
+    $this->drupalCreateContentType(['type' => 'page']);
+    $node = $this->drupalCreateNode(['type' => 'page', 'title' => 'Hello']);
+    // Warm the page cache with the old endpoint.
+    $this->drupalGet($node->toUrl());
+    $this->drupalLogin($this->drupalCreateUser(['administer cookieless stats']));
+    $this->drupalGet(self::SETTINGS);
+    $this->submitForm(['endpoint_path' => '/_px'], 'Save configuration');
+    $this->drupalLogout();
+    $this->drupalGet($node->toUrl());
+    $settings = $this->getDrupalSettings()['cookielessStats'];
+    $this->assertStringEndsWith('/_px', $settings['endpoint']);
+    $response = $this->getHttpClient()->post($this->buildUrl('/_px'), [
+      'body' => json_encode([
+        'p' => $node->toUrl()->toString(),
+        'r' => '',
+        'c' => $settings['ctx'],
+        's' => $settings['sig'],
+      ]),
+      'headers' => ['Content-Type' => 'application/json'],
+      'http_errors' => FALSE,
+    ]);
+    $this->assertSame(204, $response->getStatusCode());
+    $this->assertSame(1, (int) \Drupal::database()->select('cookieless_stats_hit')->countQuery()->execute()->fetchField());
   }
 
   /**

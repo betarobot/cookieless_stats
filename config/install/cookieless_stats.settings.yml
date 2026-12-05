@@ -26,6 +26,7 @@ bot_patterns:
   - phantomjs
   - axios
   - node-fetch
+endpoint_path: /_c/e
 visit_timeout: 30
 raw_retention_days: 2
 aggregate_retention_days: 0

@@ -7,6 +7,7 @@ use Drupal\Core\Config\TypedConfigManagerInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Form\ConfigFormBase;
 use Drupal\Core\Form\FormStateInterface;
+use Drupal\Core\Path\PathValidatorInterface;
 use Drupal\Core\Url;
 use Drupal\user\RoleInterface;
 use Symfony\Component\DependencyInjection\ContainerInterface;
@@ -25,11 +26,14 @@ class SettingsForm extends ConfigFormBase {
    *   The typed config manager.
    * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entityTypeManager
    *   The entity type manager.
+   * @param \Drupal\Core\Path\PathValidatorInterface $pathValidator
+   *   The path validator.
    */
   public function __construct(
     ConfigFactoryInterface $config_factory,
     TypedConfigManagerInterface $typed_config_manager,
     protected EntityTypeManagerInterface $entityTypeManager,
+    protected PathValidatorInterface $pathValidator,
   ) {
     parent::__construct($config_factory, $typed_config_manager);
   }
@@ -42,6 +46,7 @@ class SettingsForm extends ConfigFormBase {
       $container->get('config.factory'),
       $container->get('config.typed'),
       $container->get('entity_type.manager'),
+      $container->get('path.validator'),
     );
   }
 
@@ -113,6 +118,14 @@ class SettingsForm extends ConfigFormBase {
       '#default_value' => implode(' ', $config->get('download_extensions') ?? []),
       '#maxlength' => 512,
     ];
+    $form['endpoint_path'] = [
+      '#type' => 'textfield',
+      '#title' => $this->t('Endpoint path'),
+      '#description' => $this->t('The path page views are sent to. Ad blockers block paths that look like analytics, so avoid words such as stats, track, hit, collect, beacon or pixel. Lowercase letters, digits, - and _ only, for example /_c/e.'),
+      '#default_value' => $config->get('endpoint_path'),
+      '#maxlength' => 64,
+      '#required' => TRUE,
+    ];
     $form['visit_timeout'] = [
       '#type' => 'number',
       '#title' => $this->t('Visit timeout (minutes)'),
@@ -177,6 +190,13 @@ class SettingsForm extends ConfigFormBase {
         break;
       }
     }
+    $endpoint = (string) $form_state->getValue('endpoint_path');
+    if (!preg_match('#^(/[a-z0-9_\-]+)+$#D', $endpoint) || preg_match('#^/(admin|user)(/|$)#', $endpoint)) {
+      $form_state->setErrorByName('endpoint_path', $this->t('The endpoint path must start with /, use lowercase letters, digits, - and _ only, not end with / and not be under /admin or /user.'));
+    }
+    elseif (($url = $this->pathValidator->getUrlIfValidWithoutAccessCheck($endpoint)) && (!$url->isRouted() || $url->getRouteName() !== 'cookieless_stats.hit')) {
+      $form_state->setErrorByName('endpoint_path', $this->t('The path %path is already in use.', ['%path' => $endpoint]));
+    }
     $raw = (int) $form_state->getValue('raw_retention_days');
     $aggregate = (int) $form_state->getValue('aggregate_retention_days');
     if ($aggregate !== 0 && $aggregate <= $raw) {
@@ -188,6 +208,7 @@ class SettingsForm extends ConfigFormBase {
    * {@inheritdoc}
    */
   public function submitForm(array &$form, FormStateInterface $form_state): void {
+    $endpoint = (string) $form_state->getValue('endpoint_path');
     $patterns = array_values(array_filter(
       array_map('trim', preg_split('/\R/', (string) $form_state->getValue('bot_patterns'))),
       'strlen'
@@ -198,6 +219,7 @@ class SettingsForm extends ConfigFormBase {
       ->set('honor_gpc_dnt', (bool) $form_state->getValue('honor_gpc_dnt'))
       ->set('bot_patterns', $patterns)
       ->set('download_extensions', $this->parseExtensions((string) $form_state->getValue('download_extensions')))
+      ->set('endpoint_path', $endpoint)
       ->set('visit_timeout', (int) $form_state->getValue('visit_timeout'))
       ->set('raw_retention_days', (int) $form_state->getValue('raw_retention_days'))
       ->set('aggregate_retention_days', (int) $form_state->getValue('aggregate_retention_days'))

@@ -53,6 +53,9 @@ cookieless_stats.settings:
       constraints:
         Range:
           min: 60
+    endpoint_path:
+      type: string
+      label: 'Path of the beacon endpoint'
     download_extensions:
       type: sequence
       label: 'File extensions counted as downloads'

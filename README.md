@@ -94,9 +94,13 @@ limits will be wrong.
    context is signed with an HMAC using the site's private key. Because the
    tracking is done by a script, it works with the anonymous page cache and
    Dynamic Page Cache.
-2. The script sends one beacon per page load to `POST /cookieless-stats/hit`
-   with the path, the referrer and the signed context. It stores nothing on
-   the client and does not read screen size, timezone or other device traits.
+2. The script sends one beacon per page load to `POST /_c/e` (the endpoint
+   path is a setting) with the path, the referrer and the signed context. The
+   path avoids words such as stats or track that ad blocker lists match; keep
+   JavaScript aggregation on so the script URL does not name the module
+   either. A prerendered page sends its beacon only once it is shown. The
+   script stores nothing on the client and does not read screen size,
+   timezone or other device traits.
 3. The endpoint always answers `204` with an empty body. It silently drops a
    hit when the payload is malformed or over 4 KB, the signature is wrong, the
    user agent looks like a bot, the user has an excluded role, the path is
@@ -108,6 +112,13 @@ limits will be wrong.
    with the link's URL, without query string or fragment. It passes the same
    checks and shares the flood limits; the server checks the extension again
    and writes one download row.
+6. Downloads can also be counted on the server, without the script: link to
+   `/dl/<path below the public files directory>`, for example
+   `/dl/apps/tool/tool.dmg` for `public://apps/tool/tool.dmg`. The module
+   records the download and redirects to the file; a HEAD request is
+   redirected without counting. Only existing files with a tracked extension
+   are served, other paths under `/dl/` are left to the rest of the site. The
+   script does not send a beacon for these links, so each click counts once.
 
 Visitor hash:
 

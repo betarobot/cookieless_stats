@@ -1,10 +1,25 @@
 cookieless_stats.hit:
-  path: '/cookieless-stats/hit'
+  # Replaced by the endpoint_path setting, see Routing\RouteSubscriber.
+  path: '/_c/e'
   defaults:
     _controller: '\Drupal\cookieless_stats\Controller\HitController::collect'
   methods: [POST]
   requirements:
     # Public beacon endpoint: the payload is verified by an HMAC signature.
+    _access: 'TRUE'
+  options:
+    no_cache: TRUE
+
+cookieless_stats.download:
+  # /dl/<path> is rewritten to /dl?file=<path>, see DownloadPathProcessor.
+  path: '/dl'
+  defaults:
+    _controller: '\Drupal\cookieless_stats\Controller\DownloadController::download'
+    # The redirect module would otherwise 301 /dl/<file> to /dl.
+    _disable_route_normalizer: TRUE
+  methods: [GET, HEAD]
+  requirements:
+    # Public download links; only existing public files of a tracked type.
     _access: 'TRUE'
   options:
     no_cache: TRUE

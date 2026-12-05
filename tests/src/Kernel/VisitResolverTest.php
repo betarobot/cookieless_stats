@@ -130,13 +130,31 @@ class VisitResolverTest extends KernelTestBase {
   }
 
   /**
-   * An internal referrer matching nothing starts a new visit.
+   * An internal referrer matching no recent path continues the active visit.
+   *
+   * The referrer page may not have been tracked (excluded path, blocked
+   * beacon) or may have dropped out of the recent paths.
    */
-  public function testInternalRefNoMatchStartsVisit(): void {
+  public function testInternalRefNoMatchContinuesMostRecentVisit(): void {
     $a = $this->hit(0, '/a', '', '');
     $r = $this->hit(10, '/b', '/unknown', '(internal)');
-    $this->assertTrue($r['is_entry']);
-    $this->assertNotSame($a['vid'], $r['vid']);
+    $this->assertFalse($r['is_entry']);
+    $this->assertSame($a['vid'], $r['vid']);
+    $this->assertSame(2, (int) $this->visit($a['vid'])->pageviews);
+  }
+
+  /**
+   * A long visit continues after its first pages left the recent paths.
+   */
+  public function testLongVisitContinuesAfterRecentPathsRollOver(): void {
+    $first = $this->hit(0, '/p1', '', '');
+    for ($i = 2; $i <= 7; $i++) {
+      $this->hit($i * 10, "/p$i", '/p' . ($i - 1), '(internal)');
+    }
+    $r = $this->hit(90, '/p9', '/p1', '(internal)');
+    $this->assertFalse($r['is_entry']);
+    $this->assertSame($first['vid'], $r['vid']);
+    $this->assertSame(8, (int) $this->visit($first['vid'])->pageviews);
   }
 
   /**
@@ -181,23 +199,23 @@ class VisitResolverTest extends KernelTestBase {
     $a = $this->hit(0, '/a', '', 'x.org');
     $b = $this->hit(10, '/b', '/a', '(internal)');
     $this->assertSame($a['vid'], $b['vid']);
-    // Reload of /b: referrer is still /a, which is in recent paths anyway;
-    // use a referrer not in recent paths to prove the reload rule.
-    $c = $this->hit(20, '/c', '/zzz', '(internal)');
+    // A second visit from an external link; its reload keeps the external
+    // referrer, so it arrives without an internal referrer path.
+    $c = $this->hit(20, '/c', '', 'y.org');
     $this->assertTrue($c['is_entry']);
-    $d = $this->hit(30, '/c', '/zzz', '(internal)');
+    $d = $this->hit(30, '/c', '', 'y.org');
     $this->assertFalse($d['is_entry']);
     $this->assertSame($c['vid'], $d['vid']);
   }
 
   /**
-   * Same path with a different, unknown referrer is not a reload.
+   * Same path with a different, unknown internal referrer continues the visit.
    */
-  public function testSamePathDifferentRefIsNotReload(): void {
+  public function testSamePathUnknownRefContinuesVisit(): void {
     $a = $this->hit(0, '/a', '', '');
     $r = $this->hit(10, '/a', '/unknown', '(internal)');
-    $this->assertTrue($r['is_entry']);
-    $this->assertNotSame($a['vid'], $r['vid']);
+    $this->assertFalse($r['is_entry']);
+    $this->assertSame($a['vid'], $r['vid']);
   }
 
   /**
