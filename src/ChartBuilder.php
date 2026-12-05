@@ -14,12 +14,14 @@ class ChartBuilder {
   use StringTranslationTrait;
 
   const WIDTH = 640;
-  const LINE_HEIGHT = 220;
+  const LINE_WIDTH = 880;
+  const LINE_HEIGHT = 170;
+  const HBAR_WIDTH = 420;
   const PLOT_LEFT = 40;
-  const PLOT_RIGHT = 624;
+  const PLOT_RIGHT = 864;
   const PLOT_TOP = 12;
-  const PLOT_BOTTOM = 188;
-  const MAX_X_LABELS = 8;
+  const PLOT_BOTTOM = 142;
+  const MAX_X_LABELS = 10;
 
   /**
    * Builds a line chart with a data table fallback.
@@ -113,7 +115,7 @@ class ChartBuilder {
       '#attached' => ['library' => ['cookieless_stats/dashboard']],
       '#title' => $title,
       '#aria_label' => $aria,
-      '#view_box' => '0 0 ' . self::WIDTH . ' ' . self::LINE_HEIGHT,
+      '#view_box' => '0 0 ' . self::LINE_WIDTH . ' ' . self::LINE_HEIGHT,
       '#plot_left' => self::PLOT_LEFT,
       '#plot_right' => self::PLOT_RIGHT,
       '#label_y' => self::LINE_HEIGHT - 6,
@@ -147,8 +149,8 @@ class ChartBuilder {
       $max = max($max, (float) ($row[$valueKey] ?? 0));
     }
     $row_height = 24;
-    $bar_left = 200;
-    $bar_width = 360;
+    $bar_left = 90;
+    $bar_width = 270;
     $bars = [];
     foreach ($rows as $i => $row) {
       $label = (string) ($row[$labelKey] ?? '');
@@ -161,7 +163,7 @@ class ChartBuilder {
         'width' => $this->num($width),
         'value_x' => $this->num($bar_left + $width + 6),
         'label' => $label,
-        'short' => mb_strlen($label) > 30 ? mb_substr($label, 0, 29) . '…' : $label,
+        'short' => mb_strlen($label) > 14 ? mb_substr($label, 0, 13) . '…' : $label,
         'value' => $this->num($value),
         'text' => $label . ': ' . $this->num($value),
       ];
@@ -175,7 +177,7 @@ class ChartBuilder {
       '#attached' => ['library' => ['cookieless_stats/dashboard']],
       '#title' => $title,
       '#aria_label' => $aria,
-      '#view_box' => '0 0 ' . self::WIDTH . ' ' . max(1, count($rows) * $row_height + 8),
+      '#view_box' => '0 0 ' . self::HBAR_WIDTH . ' ' . max(1, count($rows) * $row_height + 8),
       '#bars' => $bars,
       '#table' => [
         '#type' => 'table',

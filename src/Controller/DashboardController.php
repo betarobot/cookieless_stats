@@ -210,7 +210,7 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
       $cells[] = $this->barCell($row[$metric], $max);
       $table_rows[] = $cells;
     }
-    $header = [$this->t('Name'), $this->t('Pageviews'), $this->t('Visitors')];
+    $header = [$this->t('Name'), $this->viewsHeader(), $this->t('Visitors')];
     if ($metric !== 'pageviews') {
       $header[] = $this->metricTitle($metric);
     }
@@ -274,11 +274,18 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
       'title' => $this->t('Content'),
       'content' => [
         '#type' => 'table',
-        '#header' => [$this->t('Name'), $this->t('Pageviews'), $this->t('Visitors'), $this->t('Landings')],
+        '#header' => [$this->t('Name'), $this->viewsHeader(), $this->t('Visitors'), $this->t('Landings')],
         '#rows' => $table_rows,
         '#empty' => $this->t('No data'),
       ],
     ];
+  }
+
+  /**
+   * Returns the short pageviews column header, with the full name on hover.
+   */
+  protected function viewsHeader(): array {
+    return ['data' => $this->t('Views'), 'title' => $this->t('Pageviews')];
   }
 
   /**
@@ -368,7 +375,7 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
       'presets' => ['#theme' => 'item_list', '#items' => $links],
       'custom' => [
         '#type' => 'inline_template',
-        '#template' => '<form method="get" action="{{ action }}"><label>{{ from_label }} <input type="date" name="from" value="{{ from }}" required></label> <label>{{ to_label }} <input type="date" name="to" value="{{ to }}" required></label> <input type="submit" class="button" value="{{ apply }}"></form>',
+        '#template' => '<form method="get" action="{{ action }}"><label>{{ from_label }} <input type="date" name="from" value="{{ from }}" required></label> <label>{{ to_label }} <input type="date" name="to" value="{{ to }}" required></label> <input type="submit" class="button button--small" value="{{ apply }}"></form>',
         '#context' => [
           'action' => Url::fromRoute($route, $params)->toString(),
           'from_label' => $this->t('From'),

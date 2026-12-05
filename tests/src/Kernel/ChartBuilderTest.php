@@ -40,7 +40,7 @@ class ChartBuilderTest extends KernelTestBase {
     $html = $this->html($this->chart()->line($labels, ['Visitors' => [0, 0, 0], 'Pageviews' => [0, 0, 0]], 'Visitors and pageviews'));
     $this->assertDoesNotMatchRegularExpression('/(?<![a-z-])NAN(?![a-z-])/i', $html);
     $this->assertDoesNotMatchRegularExpression('/(?<![a-z-])INF(?![a-z-])/i', $html);
-    $this->assertStringContainsString('viewBox="0 0 640 220"', $html);
+    $this->assertStringContainsString('viewBox="0 0 880 170"', $html);
     $this->assertStringContainsString('>1</text>', $html);
   }
 

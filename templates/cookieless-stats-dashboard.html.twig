@@ -28,13 +28,15 @@
   {% if kpi_help %}
     <p class="cls-help">{{ kpi_help }}</p>
   {% endif %}
-  {% for section in sections %}
-    <section class="cls-section">
-      <h2>{{ section.title }}</h2>
-      {% if section.help %}
-        <p class="cls-help">{{ section.help }}</p>
-      {% endif %}
-      {{ section.content }}
-    </section>
-  {% endfor %}
+  <div class="cls-sections">
+    {% for section in sections %}
+      <section class="cls-section">
+        <h2>{{ section.title }}</h2>
+        {% if section.help %}
+          <p class="cls-help">{{ section.help }}</p>
+        {% endif %}
+        {{ section.content }}
+      </section>
+    {% endfor %}
+  </div>
 </div>
