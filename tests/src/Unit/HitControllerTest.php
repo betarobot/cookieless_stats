@@ -3,18 +3,18 @@
 namespace Drupal\Tests\cookieless_stats\Unit;
 
 use Drupal\Component\Datetime\TimeInterface;
-use Drupal\Core\State\StateInterface;
-use Drupal\Tests\UnitTestCase;
 use Drupal\cookieless_stats\Controller\HitController;
 use Drupal\cookieless_stats\ErrorRecorder;
 use Drupal\cookieless_stats\Tracker;
+use Drupal\Core\State\StateInterface;
+use Drupal\Tests\UnitTestCase;
+use PHPUnit\Framework\Attributes\Group;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
  * Tests that the hit controller never fails and rate-limits error storage.
- *
- * @group cookieless_stats
  */
+#[Group('cookieless_stats')]
 class HitControllerTest extends UnitTestCase {
 
   /**

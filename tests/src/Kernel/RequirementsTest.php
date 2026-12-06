@@ -2,16 +2,16 @@
 
 namespace Drupal\Tests\cookieless_stats\Kernel;
 
+use Drupal\cookieless_stats\Range;
 use Drupal\Core\Extension\Requirement\RequirementSeverity;
 use Drupal\KernelTests\KernelTestBase;
-use Drupal\cookieless_stats\Range;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Tests the status report requirements.
- *
- * @group cookieless_stats
  */
+#[Group('cookieless_stats')]
 #[RunTestsInSeparateProcesses]
 class RequirementsTest extends KernelTestBase {
 
@@ -27,6 +27,25 @@ class RequirementsTest extends KernelTestBase {
     parent::setUp();
     $this->installConfig(['system', 'cookieless_stats']);
     $this->container->get('module_handler')->loadInclude('cookieless_stats', 'install');
+  }
+
+  /**
+   * The status report shows the module's runtime requirements.
+   */
+  public function testStatusReportIncludesRequirements(): void {
+    $this->config('system.performance')->set('js.preprocess', FALSE)->save();
+    // Collect the module's implementations the way the status report does:
+    // through the registered hook list, not by calling functions directly.
+    $requirements = [];
+    $handler = $this->container->get('module_handler');
+    $collect = function (callable $hook, string $module) use (&$requirements): void {
+      if ($module === 'cookieless_stats') {
+        $requirements += $hook('runtime');
+      }
+    };
+    $handler->invokeAllWith('requirements', $collect);
+    $handler->invokeAllWith('runtime_requirements', $collect);
+    $this->assertArrayHasKey('cookieless_stats_js_aggregation', $requirements);
   }
 
   /**

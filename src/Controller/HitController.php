@@ -2,10 +2,10 @@
 
 namespace Drupal\cookieless_stats\Controller;
 
-use Drupal\Core\DependencyInjection\ContainerInjectionInterface;
 use Drupal\cookieless_stats\ErrorRecorder;
 use Drupal\cookieless_stats\Tracker;
-use Symfony\Component\DependencyInjection\ContainerInterface;
+use Drupal\Core\DependencyInjection\AutowireTrait;
+use Drupal\Core\DependencyInjection\ContainerInjectionInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -14,6 +14,8 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class HitController implements ContainerInjectionInterface {
 
+  use AutowireTrait;
+
   /**
    * Constructs a HitController.
    */
@@ -21,16 +23,6 @@ class HitController implements ContainerInjectionInterface {
     protected Tracker $tracker,
     protected ErrorRecorder $errors,
   ) {}
-
-  /**
-   * {@inheritdoc}
-   */
-  public static function create(ContainerInterface $container): static {
-    return new static(
-      $container->get('cookieless_stats.tracker'),
-      $container->get('cookieless_stats.error_recorder'),
-    );
-  }
 
   /**
    * Records a hit. Always answers 204 with an empty body.

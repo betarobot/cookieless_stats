@@ -2,18 +2,18 @@
 
 namespace Drupal\Tests\cookieless_stats\Kernel;
 
-use Drupal\Core\DependencyInjection\ContainerBuilder;
 use Drupal\cookieless_stats\Aggregator;
 use Drupal\cookieless_stats\Range;
 use Drupal\cookieless_stats\Rollup;
+use Drupal\Core\DependencyInjection\ContainerBuilder;
 use Drupal\KernelTests\KernelTestBase;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Tests the read-side report queries.
- *
- * @group cookieless_stats
  */
+#[Group('cookieless_stats')]
 #[RunTestsInSeparateProcesses]
 class ReportTest extends KernelTestBase {
 
@@ -171,7 +171,7 @@ class ReportTest extends KernelTestBase {
     foreach ($series['labels'] as $label) {
       $this->assertSame('1', (new \DateTimeImmutable($label))->format('N'), $label);
     }
-    $this->assertSame(30, count($series['labels']));
+    $this->assertCount(30, $series['labels']);
     $this->assertSame(8, $series['pageviews'][0]);
     $this->assertSame(4, $series['visitors'][0]);
     $this->assertSame(5, $series['pageviews'][1]);
@@ -356,6 +356,31 @@ class ReportTest extends KernelTestBase {
     $this->assertSame(1, $this->container->get('cookieless_stats.rollup')->pendingCalls);
   }
 
+  /**
+   * Bot rejections are summed per page within the range; privacy is not.
+   */
+  public function testFiltered(): void {
+    $db = $this->container->get('database');
+    $rows = [
+      [self::TODAY, 'node:1', 'ua', 3],
+      [self::TODAY, 'node:1', 'flood', 1],
+      [self::TODAY, 'node:1', 'privacy', 9],
+      [self::TODAY, 'node:2', 'headers', 2],
+      [20260101, 'node:3', 'ua', 7],
+      [self::TODAY, '', 'ua', 4],
+    ];
+    foreach ($rows as [$day, $page, $reason, $count]) {
+      $db->insert('cookieless_stats_rejected')
+        ->fields(['day' => $day, 'page' => $page, 'reason' => $reason, 'count' => $count])
+        ->execute();
+    }
+    $range = new Range(20260304, self::TODAY);
+    $this->assertSame(['node:1' => 4, 'node:2' => 2], $this->report()->filtered($range));
+    $this->assertSame(['node:2' => 2], $this->report()->filtered($range, ['node:2']));
+    $this->assertSame(['node:1' => 4], $this->report()->filtered($range, NULL, 1));
+    $this->assertSame([], $this->report()->filtered($range, []));
+  }
+
 }
 
 /**
@@ -396,31 +421,6 @@ class CountingRollup extends Rollup {
   public function pendingDays(): array {
     $this->pendingCalls++;
     return parent::pendingDays();
-  }
-
-  /**
-   * Bot rejections are summed per page within the range; privacy is not.
-   */
-  public function testFiltered(): void {
-    $db = $this->container->get('database');
-    $rows = [
-      [self::TODAY, 'node:1', 'ua', 3],
-      [self::TODAY, 'node:1', 'flood', 1],
-      [self::TODAY, 'node:1', 'privacy', 9],
-      [self::TODAY, 'node:2', 'headers', 2],
-      [20260101, 'node:3', 'ua', 7],
-      [self::TODAY, '', 'ua', 4],
-    ];
-    foreach ($rows as [$day, $page, $reason, $count]) {
-      $db->insert('cookieless_stats_rejected')
-        ->fields(['day' => $day, 'page' => $page, 'reason' => $reason, 'count' => $count])
-        ->execute();
-    }
-    $range = new Range(20260304, self::TODAY);
-    $this->assertSame(['node:1' => 4, 'node:2' => 2], $this->report()->filtered($range));
-    $this->assertSame(['node:2' => 2], $this->report()->filtered($range, ['node:2']));
-    $this->assertSame(['node:1' => 4], $this->report()->filtered($range, NULL, 1));
-    $this->assertSame([], $this->report()->filtered($range, []));
   }
 
 }

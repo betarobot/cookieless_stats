@@ -2,19 +2,19 @@
 
 namespace Drupal\Tests\cookieless_stats\Kernel;
 
+use Drupal\cookieless_stats\Tracker;
 use Drupal\Core\DependencyInjection\ContainerBuilder;
 use Drupal\Core\Flood\MemoryBackend;
 use Drupal\KernelTests\KernelTestBase;
-use Drupal\cookieless_stats\Tracker;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
  * Tests recording of beacon hits.
- *
- * @group cookieless_stats
  */
+#[Group('cookieless_stats')]
 #[RunTestsInSeparateProcesses]
 class TrackerTest extends KernelTestBase {
 
@@ -280,8 +280,6 @@ class TrackerTest extends KernelTestBase {
 
   /**
    * Tests path normalisation.
-   *
-   * @dataProvider pathProvider
    */
   #[DataProvider('pathProvider')]
   public function testNormalizePath(string $input, string $expected): void {

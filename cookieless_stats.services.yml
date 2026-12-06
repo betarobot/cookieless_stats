@@ -44,3 +44,28 @@ services:
     arguments: ['@config.factory', '@state', '@cache_tags.invalidator', '@router.builder']
     tags:
       - { name: event_subscriber }
+
+  # Autowiring aliases.
+  Drupal\cookieless_stats\SaltManager: '@cookieless_stats.salt'
+  Drupal\cookieless_stats\VisitorHasher: '@cookieless_stats.visitor_hasher'
+  Drupal\cookieless_stats\PageContext: '@cookieless_stats.page_context'
+  Drupal\cookieless_stats\PageAttachments: '@cookieless_stats.page_attachments'
+  Drupal\cookieless_stats\VisitResolver: '@cookieless_stats.visit_resolver'
+  Drupal\cookieless_stats\Tracker: '@cookieless_stats.tracker'
+  Drupal\cookieless_stats\ErrorRecorder: '@cookieless_stats.error_recorder'
+  Drupal\cookieless_stats\Aggregator: '@cookieless_stats.aggregator'
+  Drupal\cookieless_stats\Rollup: '@cookieless_stats.rollup'
+  Drupal\cookieless_stats\Report: '@cookieless_stats.report'
+  Drupal\cookieless_stats\ChartBuilder: '@cookieless_stats.chart'
+  Drupal\cookieless_stats\LabelResolver: '@cookieless_stats.labels'
+
+  # Hook classes. Drupal 11.1 and later register these on their own; the
+  # definitions keep the legacy hook functions working on 10.3 and 11.0.
+  Drupal\cookieless_stats\Hook\CookielessStatsHooks:
+    autowire: true
+  Drupal\cookieless_stats\Hook\CookielessStatsThemeHooks:
+    autowire: true
+  Drupal\cookieless_stats\Hook\CookielessStatsViewsHooks:
+    autowire: true
+  Drupal\cookieless_stats\Hook\CookielessStatsRequirements:
+    autowire: true

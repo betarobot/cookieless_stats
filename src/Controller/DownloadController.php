@@ -2,13 +2,13 @@
 
 namespace Drupal\cookieless_stats\Controller;
 
+use Drupal\cookieless_stats\ErrorRecorder;
+use Drupal\cookieless_stats\Tracker;
 use Drupal\Core\Config\ConfigFactoryInterface;
+use Drupal\Core\DependencyInjection\AutowireTrait;
 use Drupal\Core\DependencyInjection\ContainerInjectionInterface;
 use Drupal\Core\File\FileUrlGeneratorInterface;
 use Drupal\Core\StreamWrapper\PublicStream;
-use Drupal\cookieless_stats\ErrorRecorder;
-use Drupal\cookieless_stats\Tracker;
-use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -22,6 +22,8 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  */
 class DownloadController implements ContainerInjectionInterface {
 
+  use AutowireTrait;
+
   /**
    * Constructs a DownloadController.
    */
@@ -31,18 +33,6 @@ class DownloadController implements ContainerInjectionInterface {
     protected ConfigFactoryInterface $configFactory,
     protected FileUrlGeneratorInterface $fileUrlGenerator,
   ) {}
-
-  /**
-   * {@inheritdoc}
-   */
-  public static function create(ContainerInterface $container): static {
-    return new static(
-      $container->get('cookieless_stats.tracker'),
-      $container->get('cookieless_stats.error_recorder'),
-      $container->get('config.factory'),
-      $container->get('file_url_generator'),
-    );
-  }
 
   /**
    * Records a GET for a tracked public file and redirects to it.

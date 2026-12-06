@@ -11,9 +11,6 @@ use Symfony\Component\Yaml\Yaml;
 
 /**
  * Tests user agent classification.
- *
- * @group cookieless_stats
- * @covers \Drupal\cookieless_stats\UserAgent
  */
 #[Group('cookieless_stats')]
 #[CoversClass(UserAgent::class)]
@@ -52,8 +49,6 @@ class UserAgentTest extends UnitTestCase {
 
   /**
    * Tests device and browser.
-   *
-   * @dataProvider uaProvider
    */
   #[DataProvider('uaProvider')]
   public function testDeviceAndBrowser(string $ua, string $device, string $browser): void {
@@ -82,8 +77,6 @@ class UserAgentTest extends UnitTestCase {
 
   /**
    * Tests is bot.
-   *
-   * @dataProvider botProvider
    */
   #[DataProvider('botProvider')]
   public function testIsBot(string $ua, bool $expected): void {
@@ -123,8 +116,6 @@ class UserAgentTest extends UnitTestCase {
 
   /**
    * The default patterns catch the newer crawlers and clients.
-   *
-   * @dataProvider newBotProvider
    */
   #[DataProvider('newBotProvider')]
   public function testNewDefaultTokensMatch(string $ua): void {
@@ -155,8 +146,6 @@ class UserAgentTest extends UnitTestCase {
 
   /**
    * The default patterns never match a real browser.
-   *
-   * @dataProvider realBrowserProvider
    */
   #[DataProvider('realBrowserProvider')]
   public function testDefaultPatternsSpareRealBrowsers(string $ua): void {

@@ -5,13 +5,13 @@ namespace Drupal\Tests\cookieless_stats\Kernel;
 use Drupal\KernelTests\KernelTestBase;
 use Drupal\node\Entity\Node;
 use Drupal\node\Entity\NodeType;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Tests that deleting a node removes its counter row.
- *
- * @group cookieless_stats
  */
+#[Group('cookieless_stats')]
 #[RunTestsInSeparateProcesses]
 class NodeDeleteTest extends KernelTestBase {
 

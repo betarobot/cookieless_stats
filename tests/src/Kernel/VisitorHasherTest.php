@@ -4,14 +4,14 @@ namespace Drupal\Tests\cookieless_stats\Kernel;
 
 use Drupal\Core\DependencyInjection\ContainerBuilder;
 use Drupal\KernelTests\KernelTestBase;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
  * Tests the daily salt and the visitor hash.
- *
- * @group cookieless_stats
  */
+#[Group('cookieless_stats')]
 #[RunTestsInSeparateProcesses]
 class VisitorHasherTest extends KernelTestBase {
 

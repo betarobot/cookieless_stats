@@ -1,0 +1,8 @@
+# Used by the drupal.org GitLab CI phpstan job.
+parameters:
+  level: 1
+  paths:
+    - .
+  excludePaths:
+    - internal (?)
+  treatPhpDocTypesAsCertain: false

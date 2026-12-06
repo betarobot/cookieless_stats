@@ -2,10 +2,11 @@
 
 namespace Drupal\Tests\cookieless_stats\Functional;
 
+use Drupal\cookieless_stats\Tracker;
 use Drupal\Core\File\FileSystemInterface;
 use Drupal\Core\StreamWrapper\PublicStream;
 use Drupal\Tests\BrowserTestBase;
-use Drupal\cookieless_stats\Tracker;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use Psr\Http\Message\ResponseInterface;
 
@@ -14,9 +15,8 @@ use Psr\Http\Message\ResponseInterface;
  *
  * The test client replaces the User-Agent header, so bot filtering is
  * covered by TrackerTest instead.
- *
- * @group cookieless_stats
  */
+#[Group('cookieless_stats')]
 #[RunTestsInSeparateProcesses]
 class DownloadRouteTest extends BrowserTestBase {
 

@@ -3,13 +3,13 @@
 namespace Drupal\Tests\cookieless_stats\Kernel;
 
 use Drupal\KernelTests\KernelTestBase;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Tests the module's schema and default configuration.
- *
- * @group cookieless_stats
  */
+#[Group('cookieless_stats')]
 #[RunTestsInSeparateProcesses]
 class InstallTest extends KernelTestBase {
 
@@ -114,7 +114,7 @@ class InstallTest extends KernelTestBase {
     $this->assertSame(['bot', 'MyCustomAgent', 'GoogleOther'], array_slice($patterns, 0, 3));
     $this->assertNotContains('googleother', $patterns);
     foreach (_cookieless_stats_bot_patterns_10004() as $token) {
-      $this->assertSame(1, count(array_filter($patterns, fn($p) => strcasecmp($p, $token) === 0)), $token);
+      $this->assertCount(1, array_filter($patterns, fn($p) => strcasecmp($p, $token) === 0), $token);
     }
     cookieless_stats_update_10004();
     $this->assertSame($patterns, $this->config('cookieless_stats.settings')->get('bot_patterns'));

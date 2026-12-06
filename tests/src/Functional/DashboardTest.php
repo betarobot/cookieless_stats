@@ -2,18 +2,18 @@
 
 namespace Drupal\Tests\cookieless_stats\Functional;
 
-use Drupal\Tests\BrowserTestBase;
 use Drupal\cookieless_stats\Range;
 use Drupal\Tests\block\Traits\BlockCreationTrait;
+use Drupal\Tests\BrowserTestBase;
 use Drupal\views\Entity\View;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
  * Tests the dashboard, the drill-down and the node Stats tab.
- *
- * @group cookieless_stats
  */
+#[Group('cookieless_stats')]
 #[RunTestsInSeparateProcesses]
 class DashboardTest extends BrowserTestBase {
 
@@ -135,7 +135,13 @@ class DashboardTest extends BrowserTestBase {
         'REMOTE_ADDR' => $ip,
         'HTTP_ACCEPT_LANGUAGE' => 'en',
         'CONTENT_TYPE' => 'application/json',
-      ], json_encode(['e' => 'd', 'd' => 'http://example.com/files/App.dmg', 'p' => '/', 'c' => $encoded, 's' => $page->sign($encoded)]));
+      ], json_encode([
+        'e' => 'd',
+        'd' => 'http://example.com/files/App.dmg',
+        'p' => '/',
+        'c' => $encoded,
+        's' => $page->sign($encoded),
+      ]));
       $this->assertTrue(\Drupal::service('cookieless_stats.tracker')->record($request));
     }
     $this->drupalLogin($this->drupalCreateUser(['view cookieless stats']));

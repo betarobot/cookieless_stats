@@ -2,17 +2,17 @@
 
 namespace Drupal\Tests\cookieless_stats\Kernel;
 
+use Drupal\cookieless_stats\Aggregator;
 use Drupal\Core\DependencyInjection\ContainerBuilder;
 use Drupal\KernelTests\KernelTestBase;
-use Drupal\cookieless_stats\Aggregator;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
  * Tests aggregation, node counters, pruning and the rollup budget.
- *
- * @group cookieless_stats
  */
+#[Group('cookieless_stats')]
 #[RunTestsInSeparateProcesses]
 class RollupTest extends KernelTestBase {
 

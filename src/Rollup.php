@@ -37,7 +37,9 @@ class Rollup {
   }
 
   /**
-   * Returns past days with raw hits or downloads but no daily total, oldest first.
+   * Returns past days with raw hits or downloads but no daily total.
+   *
+   * Oldest first.
    *
    * @return int[]
    *   The days.

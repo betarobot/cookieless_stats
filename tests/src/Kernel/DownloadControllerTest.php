@@ -2,19 +2,19 @@
 
 namespace Drupal\Tests\cookieless_stats\Kernel;
 
-use Drupal\Core\File\FileSystemInterface;
-use Drupal\KernelTests\KernelTestBase;
 use Drupal\cookieless_stats\Controller\DownloadController;
 use Drupal\cookieless_stats\Tracker;
+use Drupal\Core\File\FileSystemInterface;
+use Drupal\KernelTests\KernelTestBase;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 /**
  * Tests that the download controller always redirects a valid file.
- *
- * @group cookieless_stats
  */
+#[Group('cookieless_stats')]
 #[RunTestsInSeparateProcesses]
 class DownloadControllerTest extends KernelTestBase {
 

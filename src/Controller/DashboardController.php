@@ -3,17 +3,17 @@
 namespace Drupal\cookieless_stats\Controller;
 
 use Drupal\Component\Datetime\TimeInterface;
-use Drupal\Core\Config\ConfigFactoryInterface;
-use Drupal\Core\Controller\ControllerBase;
-use Drupal\Core\DependencyInjection\ContainerInjectionInterface;
-use Drupal\Core\Url;
 use Drupal\cookieless_stats\ChartBuilder;
 use Drupal\cookieless_stats\LabelResolver;
 use Drupal\cookieless_stats\Range;
 use Drupal\cookieless_stats\Report;
 use Drupal\cookieless_stats\Rollup;
+use Drupal\Core\Config\ConfigFactoryInterface;
+use Drupal\Core\Controller\ControllerBase;
+use Drupal\Core\DependencyInjection\AutowireTrait;
+use Drupal\Core\DependencyInjection\ContainerInjectionInterface;
+use Drupal\Core\Url;
 use Drupal\node\NodeInterface;
-use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
@@ -21,6 +21,8 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
  * Dashboard, drill-down and node Stats tab.
  */
 class DashboardController extends ControllerBase implements ContainerInjectionInterface {
+
+  use AutowireTrait;
 
   /**
    * Dimensions that can be drilled into.
@@ -39,20 +41,6 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
     ConfigFactoryInterface $configFactory,
   ) {
     $this->configFactory = $configFactory;
-  }
-
-  /**
-   * {@inheritdoc}
-   */
-  public static function create(ContainerInterface $container): static {
-    return new static(
-      $container->get('cookieless_stats.report'),
-      $container->get('cookieless_stats.chart'),
-      $container->get('cookieless_stats.rollup'),
-      $container->get('cookieless_stats.labels'),
-      $container->get('datetime.time'),
-      $container->get('config.factory'),
-    );
   }
 
   /**

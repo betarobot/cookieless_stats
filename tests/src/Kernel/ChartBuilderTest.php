@@ -2,14 +2,15 @@
 
 namespace Drupal\Tests\cookieless_stats\Kernel;
 
+use Drupal\cookieless_stats\ChartBuilder;
 use Drupal\KernelTests\KernelTestBase;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Tests the server-side SVG chart builder.
- *
- * @group cookieless_stats
  */
+#[Group('cookieless_stats')]
 #[RunTestsInSeparateProcesses]
 class ChartBuilderTest extends KernelTestBase {
 
@@ -61,8 +62,8 @@ class ChartBuilderTest extends KernelTestBase {
    */
   public function testLineTopPoint(): void {
     $build = $this->chart()->line(['a', 'b', 'c'], ['Visitors' => [0, 50, 100]], 'T');
-    $this->assertEquals('12', (string) end($build['#series'][0]['marks'])['cy']);
-    $this->assertEquals('188', (string) $build['#series'][0]['marks'][0]['cy']);
+    $this->assertEquals((string) ChartBuilder::PLOT_TOP, (string) end($build['#series'][0]['marks'])['cy']);
+    $this->assertEquals((string) ChartBuilder::PLOT_BOTTOM, (string) $build['#series'][0]['marks'][0]['cy']);
   }
 
   /**
@@ -108,7 +109,9 @@ class ChartBuilderTest extends KernelTestBase {
   public function testLineThinsLabels(): void {
     $labels = array_map(fn($i) => "d$i", range(1, 90));
     $build = $this->chart()->line($labels, ['Visitors' => range(1, 90)], 'T');
-    $this->assertLessThanOrEqual(9, count($build['#x_labels']));
+    // The last label is always kept, so one more than the maximum can show.
+    $this->assertLessThanOrEqual(ChartBuilder::MAX_X_LABELS + 1, count($build['#x_labels']));
+    $this->assertLessThan(90, count($build['#x_labels']));
   }
 
   /**

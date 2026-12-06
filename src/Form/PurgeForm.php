@@ -4,16 +4,18 @@ namespace Drupal\cookieless_stats\Form;
 
 use Drupal\Core\Cache\CacheTagsInvalidatorInterface;
 use Drupal\Core\Database\Connection;
+use Drupal\Core\DependencyInjection\AutowireTrait;
 use Drupal\Core\Form\ConfirmFormBase;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\State\StateInterface;
 use Drupal\Core\Url;
-use Symfony\Component\DependencyInjection\ContainerInterface;
 
 /**
  * Confirm form deleting all collected statistics.
  */
 class PurgeForm extends ConfirmFormBase {
+
+  use AutowireTrait;
 
   /**
    * Constructs a PurgeForm.
@@ -30,17 +32,6 @@ class PurgeForm extends ConfirmFormBase {
     protected StateInterface $state,
     protected CacheTagsInvalidatorInterface $invalidator,
   ) {
-  }
-
-  /**
-   * {@inheritdoc}
-   */
-  public static function create(ContainerInterface $container): static {
-    return new static(
-      $container->get('database'),
-      $container->get('state'),
-      $container->get('cache_tags.invalidator'),
-    );
   }
 
   /**

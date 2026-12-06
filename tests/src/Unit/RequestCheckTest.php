@@ -11,9 +11,6 @@ use Symfony\Component\HttpFoundation\Request;
 
 /**
  * Tests the header-based bot checks.
- *
- * @group cookieless_stats
- * @covers \Drupal\cookieless_stats\RequestCheck
  */
 #[Group('cookieless_stats')]
 #[CoversClass(RequestCheck::class)]
@@ -49,8 +46,6 @@ class RequestCheckTest extends UnitTestCase {
 
   /**
    * Tests the rejection reason for each header combination.
-   *
-   * @dataProvider reasonProvider
    */
   #[DataProvider('reasonProvider')]
   public function testReason(array $changes, bool $beacon, ?string $expected): void {

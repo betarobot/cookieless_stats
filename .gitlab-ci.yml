@@ -5,3 +5,7 @@ include:
       - '/includes/include.drupalci.main.yml'
       - '/includes/include.drupalci.variables.yml'
       - '/includes/include.drupalci.workflows.yml'
+
+variables:
+  # The module supports Drupal 10.3, where only the legacy hook functions run.
+  OPT_IN_TEST_PREVIOUS_MAJOR: 1

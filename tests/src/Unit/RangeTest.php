@@ -10,9 +10,6 @@ use PHPUnit\Framework\Attributes\Group;
 
 /**
  * Tests day arithmetic and range parsing.
- *
- * @group cookieless_stats
- * @covers \Drupal\cookieless_stats\Range
  */
 #[Group('cookieless_stats')]
 #[CoversClass(Range::class)]
@@ -69,8 +66,6 @@ class RangeTest extends UnitTestCase {
 
   /**
    * Tests garbage falls back to default.
-   *
-   * @dataProvider garbageProvider
    */
   #[DataProvider('garbageProvider')]
   public function testGarbageFallsBackToDefault(array $query): void {
@@ -122,7 +117,7 @@ class RangeTest extends UnitTestCase {
     // Europe/Riga leaves DST on 2026-10-25.
     $range = new Range(20261020, 20261030);
     $days = $range->days();
-    $this->assertSame(11, count($days));
+    $this->assertCount(11, $days);
     $this->assertSame(array_values(array_unique($days)), $days);
     $this->assertContains(20261025, $days);
     $this->assertSame(range(20261020, 20261030), $days);

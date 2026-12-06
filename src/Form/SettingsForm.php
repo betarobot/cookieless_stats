@@ -4,18 +4,20 @@ namespace Drupal\cookieless_stats\Form;
 
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Config\TypedConfigManagerInterface;
+use Drupal\Core\DependencyInjection\AutowireTrait;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Form\ConfigFormBase;
 use Drupal\Core\Form\FormStateInterface;
 use Drupal\Core\Path\PathValidatorInterface;
 use Drupal\Core\Url;
 use Drupal\user\RoleInterface;
-use Symfony\Component\DependencyInjection\ContainerInterface;
 
 /**
  * Settings form for Cookieless Stats.
  */
 class SettingsForm extends ConfigFormBase {
+
+  use AutowireTrait;
 
   /**
    * Constructs a SettingsForm.
@@ -36,18 +38,6 @@ class SettingsForm extends ConfigFormBase {
     protected PathValidatorInterface $pathValidator,
   ) {
     parent::__construct($config_factory, $typed_config_manager);
-  }
-
-  /**
-   * {@inheritdoc}
-   */
-  public static function create(ContainerInterface $container): static {
-    return new static(
-      $container->get('config.factory'),
-      $container->get('config.typed'),
-      $container->get('entity_type.manager'),
-      $container->get('path.validator'),
-    );
   }
 
   /**
@@ -217,7 +207,7 @@ class SettingsForm extends ConfigFormBase {
     $endpoint = (string) $form_state->getValue('endpoint_path');
     $patterns = array_values(array_filter(
       array_map('trim', preg_split('/\R/', (string) $form_state->getValue('bot_patterns'))),
-      'strlen'
+      static fn(string $pattern): bool => $pattern !== ''
     ));
     $this->config('cookieless_stats.settings')
       ->set('excluded_roles', array_values(array_filter($form_state->getValue('excluded_roles'))))

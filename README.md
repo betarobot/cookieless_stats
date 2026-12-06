@@ -47,7 +47,8 @@ toggle with the same numbers.
 
 ## Installation
 
-Install as any Drupal module, for example `composer require drupal/cookieless_stats`
+Install as any Drupal module, for example
+`composer require drupal/cookieless_stats`
 and enable it at `/admin/modules` or with `drush en cookieless_stats`.
 
 If the legacy Statistics module left a `node_counter` table behind, its
@@ -139,7 +140,9 @@ limits will be wrong.
 Visitor hash:
 
 ```
-substr(hash_hmac('sha256', ip . "\n" . user_agent . "\n" . accept_language . "\n" . host, daily_salt), 0, 32)
+substr(hash_hmac('sha256',
+  ip . "\n" . user_agent . "\n" . accept_language . "\n" . host,
+  daily_salt), 0, 32)
 ```
 
 The salt is 32 random bytes kept in State and replaced on the first hit of each
@@ -250,7 +253,8 @@ apply role exclusion; it sets and stores no cookie of its own.
 > with a secret that changes every day into a short code that cannot be traced
 > back to you or linked to a visit on another day. We keep the pages you view,
 > the files you download, the website you came from (host name only), and a
-> rough device and browser type. Detailed records are deleted after 2 days; only daily totals remain.
+> rough device and browser type. Detailed records are deleted after 2 days;
+> only daily totals remain.
 > No data is shared with other parties. If your browser sends a Global Privacy
 > Control or Do Not Track signal, nothing is recorded.
 

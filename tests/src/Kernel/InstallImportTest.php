@@ -3,13 +3,13 @@
 namespace Drupal\Tests\cookieless_stats\Kernel;
 
 use Drupal\KernelTests\KernelTestBase;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
 /**
  * Tests the one-time import of core Statistics totals on install.
- *
- * @group cookieless_stats
  */
+#[Group('cookieless_stats')]
 #[RunTestsInSeparateProcesses]
 class InstallImportTest extends KernelTestBase {
 

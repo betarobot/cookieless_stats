@@ -87,7 +87,15 @@ class Aggregator {
     if ($downloads && !isset($groups['total'])) {
       // A day with downloads but no page hits still needs its total row:
       // it marks the day as rolled up.
-      $rows[] = ['dim' => 'total', 'dkey' => '', 'pageviews' => 0, 'visitors' => 0, 'visits' => 0, 'entries' => 0, 'exits' => 0];
+      $rows[] = [
+        'dim' => 'total',
+        'dkey' => '',
+        'pageviews' => 0,
+        'visitors' => 0,
+        'visits' => 0,
+        'entries' => 0,
+        'exits' => 0,
+      ];
     }
     return $this->capRows(array_merge($rows, $this->computeVisitDims($day), $downloads));
   }
@@ -200,11 +208,11 @@ class Aggregator {
         $keys['referrer'] = $referrer;
       }
       foreach ($keys as $dim => $dkey) {
-        $group = &$groups[$dim][$dkey];
-        $group['visits'] = ($group['visits'] ?? 0) + 1;
+        $group = $groups[$dim][$dkey] ?? ['visits' => 0, 'visitors' => [], 'pageviews' => 0];
+        $group['visits']++;
         $group['visitors'][$visit->visitor] = TRUE;
-        $group['pageviews'] = ($group['pageviews'] ?? 0) + (int) $visit->pageviews;
-        unset($group);
+        $group['pageviews'] += (int) $visit->pageviews;
+        $groups[$dim][$dkey] = $group;
       }
     }
 
