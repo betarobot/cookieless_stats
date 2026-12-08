@@ -132,8 +132,8 @@
         if (!extensions.length) {
           return;
         }
-        // Extensions are validated as letters and digits on save.
-        const pattern = new RegExp(`\\.(${extensions.join('|')})$`, 'i');
+        const escaped = extensions.map((ext) => String(ext).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+        const pattern = new RegExp(`\\.(${escaped.join('|')})$`, 'i');
         const onClick = (event) => {
           const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
           if (!link) {

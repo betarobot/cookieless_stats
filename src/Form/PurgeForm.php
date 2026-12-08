@@ -77,12 +77,12 @@ class PurgeForm extends ConfirmFormBase {
       ->fields('n', ['nid'])
       ->execute()
       ->fetchCol();
-    foreach (['hit', 'visit', 'download', 'daily', 'node'] as $table) {
+    foreach (['hit', 'visit', 'download', 'rejected', 'daily', 'node'] as $table) {
       $this->database->truncate('cookieless_stats_' . $table)->execute();
     }
     if ($this->database->schema()->tableExists('flood')) {
       $this->database->delete('flood')
-        ->condition('event', ['cookieless_stats.hit', 'cookieless_stats.hit_ip'], 'IN')
+        ->condition('event', ['cookieless_stats.hit', 'cookieless_stats.hit_ip', 'cookieless_stats.rejected'], 'IN')
         ->execute();
     }
     $this->state->deleteMultiple([

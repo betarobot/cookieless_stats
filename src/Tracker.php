@@ -68,7 +68,7 @@ class Tracker {
     if (!is_string($body) || strlen($body) > self::MAX_BODY) {
       return FALSE;
     }
-    $data = json_decode($body, TRUE);
+    $data = json_decode($body, TRUE, 16);
     if (!is_array($data)) {
       return FALSE;
     }
@@ -302,6 +302,7 @@ class Tracker {
     if (!mb_check_encoding($p, 'UTF-8')) {
       return '';
     }
+    $p = preg_replace('/[\x00-\x1F\x7F]+/', '', $p);
     $p = mb_strtolower($p);
     $p = preg_replace('#/{2,}#', '/', $p);
     if ($p !== '/') {

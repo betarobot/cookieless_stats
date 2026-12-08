@@ -170,6 +170,7 @@ class SettingsFormTest extends BrowserTestBase {
     $db->insert('cookieless_stats_hit')->fields(['ts' => 1, 'day' => 20261115])->execute();
     $db->insert('cookieless_stats_visit')->fields(['day' => 20261115])->execute();
     $db->insert('cookieless_stats_download')->fields(['day' => 20261115, 'file' => '/a.dmg'])->execute();
+    $db->insert('cookieless_stats_rejected')->fields(['day' => 20261115, 'page' => 'route:x', 'reason' => 'ua', 'count' => 1])->execute();
     $db->insert('cookieless_stats_daily')->fields(['day' => 20261115, 'dim' => 'page', 'dkey' => 'x'])->execute();
     $db->insert('cookieless_stats_node')->fields(['nid' => 5])->execute();
     \Drupal::service('cookieless_stats.salt')->current();
@@ -182,7 +183,7 @@ class SettingsFormTest extends BrowserTestBase {
 
     $this->assertSession()->addressEquals(self::SETTINGS);
     $this->assertSession()->pageTextContains('All statistics data has been purged.');
-    foreach (['hit', 'visit', 'download', 'daily', 'node'] as $table) {
+    foreach (['hit', 'visit', 'download', 'rejected', 'daily', 'node'] as $table) {
       $this->assertSame(0, (int) $db->query("SELECT COUNT(*) FROM {cookieless_stats_$table}")->fetchField(), $table);
     }
     $this->assertNull(\Drupal::state()->get('cookieless_stats.salt'));

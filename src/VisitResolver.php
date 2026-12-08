@@ -16,6 +16,11 @@ class VisitResolver {
   const RECENT_PATHS = 5;
 
   /**
+   * Maximum encoded length of the recent_paths column.
+   */
+  const MAX_RECENT_PATHS_LENGTH = 1400;
+
+  /**
    * Constructs a VisitResolver.
    *
    * @param \Drupal\Core\Database\Connection $database
@@ -141,10 +146,16 @@ class VisitResolver {
   }
 
   /**
-   * Encodes a list of paths compactly for storage.
+   * Encodes a list of paths compactly for storage, within column limits.
    */
   protected function encodePaths(array $paths): string {
-    return json_encode(array_values($paths), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    $paths = array_values($paths);
+    $encoded = json_encode($paths, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    while (count($paths) > 1 && mb_strlen($encoded) > self::MAX_RECENT_PATHS_LENGTH) {
+      array_shift($paths);
+      $encoded = json_encode($paths, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+    return $encoded;
   }
 
 }
