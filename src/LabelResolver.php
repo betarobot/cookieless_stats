@@ -3,6 +3,7 @@
 namespace Drupal\cookieless_stats;
 
 use Drupal\Core\Config\ConfigFactoryInterface;
+use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\StringTranslation\StringTranslationTrait;
 
@@ -129,17 +130,72 @@ class LabelResolver {
         return ['label' => (string) $entity->label(), 'url' => $entity->toUrl()];
 
       case 'view':
-        [$view_id, $display_id] = explode(':', $key, 2) + [1 => ''];
+        [$view_id, $display_id, $args] = explode(':', $key, 3) + [1 => '', 2 => ''];
         $view = $entities['view'][$view_id] ?? NULL;
         if (!$view) {
           return ['label' => "view $key (deleted)", 'url' => NULL];
         }
         $display = $view->get('display')[$display_id]['display_title'] ?? $display_id;
-        return ['label' => $view->label() . ': ' . $display, 'url' => NULL];
+        $label = $view->label() . ': ' . $display;
+        if ($args !== '') {
+          $label .= ': ' . implode(', ', $this->argumentLabels($view, $display_id, explode('/', $args)));
+        }
+        return ['label' => $label, 'url' => NULL];
 
       default:
         return ['label' => $key, 'url' => NULL];
     }
+  }
+
+  /**
+   * Names the arguments of a view page that refer to content or terms.
+   *
+   * @param \Drupal\Core\Entity\EntityInterface $view
+   *   The view.
+   * @param string $display_id
+   *   The display.
+   * @param string[] $args
+   *   The argument values, in order.
+   *
+   * @return string[]
+   *   The entity label of each argument, or the value itself when it is not
+   *   the id of an existing node or term.
+   */
+  protected function argumentLabels(EntityInterface $view, string $display_id, array $args): array {
+    $displays = $view->get('display');
+    // A display without its own arguments uses those of the default display.
+    $handlers = array_values($displays[$display_id]['display_options']['arguments']
+      ?? $displays['default']['display_options']['arguments']
+      ?? []);
+    foreach ($args as $position => $arg) {
+      $entity_type = $this->argumentEntityType($handlers[$position] ?? []);
+      if ($entity_type && ctype_digit($arg) && $this->entityTypeManager->hasDefinition($entity_type)) {
+        $entity = $this->entityTypeManager->getStorage($entity_type)->load($arg);
+        $args[$position] = $entity ? (string) $entity->label() : $arg;
+      }
+    }
+    return $args;
+  }
+
+  /**
+   * Returns the entity type whose ids a view argument takes, if known.
+   */
+  protected function argumentEntityType(array $handler): ?string {
+    $field = (string) ($handler['field'] ?? '');
+    if ($field === 'nid') {
+      return 'node';
+    }
+    if ($field === 'tid' || str_starts_with($field, 'term_node_tid')) {
+      return 'taxonomy_term';
+    }
+    // An entity reference field, such as node__field_tags.field_tags_target_id.
+    $table = explode('__', (string) ($handler['table'] ?? ''), 2);
+    if (count($table) === 2 && str_ends_with($field, '_target_id') && $this->entityTypeManager->hasDefinition('field_storage_config')) {
+      $storage = $this->entityTypeManager->getStorage('field_storage_config')->load($table[0] . '.' . $table[1]);
+      $target = $storage?->getSetting('target_type');
+      return in_array($target, ['node', 'taxonomy_term'], TRUE) ? $target : NULL;
+    }
+    return NULL;
   }
 
   /**

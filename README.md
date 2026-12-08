@@ -23,8 +23,9 @@ third-party libraries, no CDN and no build step.
 It provides:
 
 - Pageviews, approximate daily unique visitors and approximate visits.
-- Page-kind awareness: nodes (with bundle), Views pages (view and display),
-  taxonomy terms and other routes.
+- Page-kind awareness: nodes (with bundle), Views pages (view, display and
+  arguments), taxonomy terms (also when a view such as core's "Taxonomy term"
+  serves them) and other routes.
 - Landing and exit pages, referrer hosts, device and browser classes, and a
   weekday by hour heatmap.
 - Download counts: clicks on links to tracked file types (for example
@@ -183,7 +184,11 @@ Raw hits, table `cookieless_stats_hit` (kept for the raw retention period):
 - `vid`: id of the visit the hit belongs to.
 - `path`: normalised path, without query string, at most 255 characters.
 - `type`, `pkey`, `bundle`: page kind (`node`, `view`, `term`, `route`), its
-  key (for example a node id or `view:display`) and its bundle or vocabulary.
+  key (for example a node id, `view:display` or, for a view page with
+  arguments, `view:display:first/second`) and its bundle or vocabulary. A view
+  key that would exceed 128 bytes is stored without its arguments. Rows
+  recorded before arguments and view-served terms were told apart stay under
+  the plain `view:display` key.
 - `front`: whether the page is the front page.
 - `referrer_host`: host of an external referrer, empty if none.
 - `device`: `mobile`, `tablet` or `desktop`.

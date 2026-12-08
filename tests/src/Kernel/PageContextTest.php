@@ -53,11 +53,11 @@ class PageContextTest extends KernelTestBase {
   /**
    * Builds a PageContext for a route with the given parameters.
    */
-  protected function context(string $name, array $defaults = [], array $params = [], bool $front = FALSE): PageContext {
+  protected function context(string $name, array $defaults = [], array $params = [], bool $front = FALSE, array $options = []): PageContext {
     $matcher = $this->createStub(PathMatcherInterface::class);
     $matcher->method('isFrontPage')->willReturn($front);
     $path = '/' . $name . implode('', array_map(fn($key) => '/{' . $key . '}', array_keys($params)));
-    $route_match = new RouteMatch($name, new Route($path, $defaults), $params);
+    $route_match = new RouteMatch($name, new Route($path, $defaults, [], $options), $params);
     return new PageContext($route_match, $matcher, $this->container->get('private_key'));
   }
 
@@ -87,6 +87,36 @@ class PageContextTest extends KernelTestBase {
     $term->save();
     $ctx = $this->context('entity.taxonomy_term.canonical', [], ['taxonomy_term' => $term])->build();
     $this->assertSame(['t' => 'term', 'k' => (string) $term->id(), 'b' => 'tags', 'f' => 0], $ctx);
+  }
+
+  /**
+   * Tests that a term page served by a view is still recorded as its term.
+   */
+  public function testTermServedByView(): void {
+    Vocabulary::create(['vid' => 'tags', 'name' => 'Tags'])->save();
+    $term = Term::create(['vid' => 'tags', 'name' => 'x']);
+    $term->save();
+    $defaults = ['view_id' => 'taxonomy_term', 'display_id' => 'page_1'];
+    $ctx = $this->context('entity.taxonomy_term.canonical', $defaults, ['taxonomy_term' => $term])->build();
+    $this->assertSame(['t' => 'term', 'k' => (string) $term->id(), 'b' => 'tags', 'f' => 0], $ctx);
+  }
+
+  /**
+   * Tests that view arguments are part of the page key.
+   */
+  public function testViewArguments(): void {
+    $defaults = ['view_id' => 'related', 'display_id' => 'page_1'];
+    $options = ['_view_argument_map' => ['arg_0' => 'arg_0', 'arg_1' => 'arg_1']];
+    $ctx = $this->context('view.related.page_1', $defaults, ['arg_0' => '7', 'arg_1' => 'news'], FALSE, $options)->build();
+    $this->assertSame(['t' => 'view', 'k' => 'related:page_1:7/news', 'b' => 'related', 'f' => 0], $ctx);
+
+    // An omitted optional argument is left out.
+    $ctx = $this->context('view.related.page_1', $defaults, ['arg_0' => '7', 'arg_1' => NULL], FALSE, $options)->build();
+    $this->assertSame('related:page_1:7', $ctx['k']);
+
+    // A key too long to be accepted by the endpoint drops the arguments.
+    $ctx = $this->context('view.related.page_1', $defaults, ['arg_0' => str_repeat('a', 200)], FALSE, $options)->build();
+    $this->assertSame('related:page_1', $ctx['k']);
   }
 
   /**
