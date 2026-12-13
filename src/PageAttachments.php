@@ -9,6 +9,8 @@ use Drupal\path_alias\AliasManagerInterface;
 use Drupal\Core\Routing\AdminContext;
 use Drupal\Core\Session\AccountInterface;
 use Drupal\Core\Url;
+use Symfony\Component\HttpFoundation\RequestStack;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 /**
  * Attaches the tracking beacon to public pages.
@@ -26,6 +28,7 @@ class PageAttachments {
     protected PathMatcherInterface $pathMatcher,
     protected CurrentPathStack $currentPath,
     protected ?AliasManagerInterface $aliasManager = NULL,
+    protected ?RequestStack $requestStack = NULL,
   ) {}
 
   /**
@@ -38,7 +41,7 @@ class PageAttachments {
     $attachments['#cache']['contexts'][] = 'url.path';
     $attachments['#cache']['tags'][] = 'config:cookieless_stats.settings';
 
-    if ($this->adminContext->isAdminRoute()) {
+    if ($this->adminContext->isAdminRoute() || $this->isErrorPage()) {
       return;
     }
     $excluded_paths = (string) $config->get('excluded_paths');
@@ -66,6 +69,21 @@ class PageAttachments {
       'dl' => array_values((array) $config->get('download_extensions')),
       'dlr' => Url::fromRoute('cookieless_stats.download')->toString() . '/',
     ];
+  }
+
+  /**
+   * Checks whether the current request is an HTTP error page (such as 403/404).
+   */
+  protected function isErrorPage(): bool {
+    $request = $this->requestStack?->getCurrentRequest();
+    if (!$request) {
+      return FALSE;
+    }
+    if ($request->attributes->get('exception') instanceof HttpExceptionInterface) {
+      return TRUE;
+    }
+    $route_name = (string) $request->attributes->get('_route', '');
+    return in_array($route_name, ['system.401', 'system.403', 'system.404'], TRUE);
   }
 
 }

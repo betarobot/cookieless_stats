@@ -234,10 +234,20 @@ function cookieless_stats_update_10003(): void {
  * patterns and removals are kept.
  */
 function cookieless_stats_update_10004(): void {
+  _cookieless_stats_append_bot_patterns(_cookieless_stats_bot_patterns_10004());
+}
+
+/**
+ * Appends bot pattern tokens to settings if not already present.
+ *
+ * @param string[] $tokens
+ *   Lowercase tokens to append.
+ */
+function _cookieless_stats_append_bot_patterns(array $tokens): void {
   $config = \Drupal::configFactory()->getEditable('cookieless_stats.settings');
   $patterns = (array) $config->get('bot_patterns');
   $present = array_map(fn($p) => strtolower(trim((string) $p)), $patterns);
-  foreach (_cookieless_stats_bot_patterns_10004() as $token) {
+  foreach ($tokens as $token) {
     if (!in_array($token, $present, TRUE)) {
       $patterns[] = $token;
       $present[] = $token;
@@ -284,6 +294,22 @@ function cookieless_stats_update_10005(): void {
   if ($config->get('require_engagement') === NULL) {
     $config->set('require_engagement', FALSE)->save();
   }
+}
+
+/**
+ * Adds additional AI fetchers, site checkers and HTTP clients to bot patterns.
+ */
+function cookieless_stats_update_10006(): void {
+  _cookieless_stats_append_bot_patterns([
+    'anthropic-ai',
+    'claude-web',
+    'pagespeed',
+    'gtmetrix',
+    'linkchecker',
+    'undici',
+    'aiohttp',
+    'httpie',
+  ]);
 }
 
 /**

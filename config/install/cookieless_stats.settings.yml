@@ -46,6 +46,14 @@ bot_patterns:
   - qwantify
   - guzzle
   - postman
+  - anthropic-ai
+  - claude-web
+  - pagespeed
+  - gtmetrix
+  - linkchecker
+  - undici
+  - aiohttp
+  - httpie
 endpoint_path: /_c/e
 visit_timeout: 30
 raw_retention_days: 2

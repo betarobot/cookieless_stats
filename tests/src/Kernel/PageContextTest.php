@@ -17,6 +17,7 @@ use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Session\Session;
 use Symfony\Component\HttpFoundation\Session\Storage\MockArraySessionStorage;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\Routing\Route;
 
 /**
@@ -204,6 +205,26 @@ class PageContextTest extends KernelTestBase {
     $this->setCurrentRoute('user.login', '/some-page');
     $attachments = [];
     $this->container->get('cookieless_stats.page_attachments')->attach($attachments);
+    $this->assertArrayNotHasKey('#attached', $attachments);
+  }
+
+  /**
+   * Tests that error pages (403/404 and HttpException subrequests) get no beacon.
+   */
+  public function testErrorPagesExcluded(): void {
+    $service = $this->container->get('cookieless_stats.page_attachments');
+    foreach (['system.401', 'system.403', 'system.404'] as $route) {
+      $this->setCurrentRoute($route, '/missing');
+      $attachments = [];
+      $service->attach($attachments);
+      $this->assertArrayNotHasKey('#attached', $attachments);
+    }
+
+    // Custom 404/403 node page with an exception attribute on the subrequest.
+    $this->setCurrentRoute('entity.node.canonical', '/missing');
+    $this->container->get('request_stack')->getCurrentRequest()->attributes->set('exception', new NotFoundHttpException());
+    $attachments = [];
+    $service->attach($attachments);
     $this->assertArrayNotHasKey('#attached', $attachments);
   }
 

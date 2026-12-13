@@ -10,7 +10,7 @@ services:
     arguments: ['@current_route_match', '@path.matcher', '@private_key']
   cookieless_stats.page_attachments:
     class: Drupal\cookieless_stats\PageAttachments
-    arguments: ['@cookieless_stats.page_context', '@config.factory', '@router.admin_context', '@current_user', '@path.matcher', '@path.current', '@?path_alias.manager']
+    arguments: ['@cookieless_stats.page_context', '@config.factory', '@router.admin_context', '@current_user', '@path.matcher', '@path.current', '@?path_alias.manager', '@request_stack']
   cookieless_stats.visit_resolver:
     class: Drupal\cookieless_stats\VisitResolver
     arguments: ['@database', '@config.factory']
