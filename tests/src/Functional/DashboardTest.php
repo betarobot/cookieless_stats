@@ -3,8 +3,12 @@
 namespace Drupal\Tests\cookieless_stats\Functional;
 
 use Drupal\cookieless_stats\Range;
+use Drupal\Core\Field\FieldStorageDefinitionInterface;
+use Drupal\taxonomy\Entity\Term;
+use Drupal\taxonomy\Entity\Vocabulary;
 use Drupal\Tests\block\Traits\BlockCreationTrait;
 use Drupal\Tests\BrowserTestBase;
+use Drupal\Tests\field\Traits\EntityReferenceFieldCreationTrait;
 use Drupal\views\Entity\View;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -18,6 +22,7 @@ use Symfony\Component\HttpFoundation\Request;
 class DashboardTest extends BrowserTestBase {
 
   use BlockCreationTrait;
+  use EntityReferenceFieldCreationTrait;
 
   /**
    * A desktop Chrome user agent.
@@ -27,7 +32,7 @@ class DashboardTest extends BrowserTestBase {
   /**
    * {@inheritdoc}
    */
-  protected static $modules = ['cookieless_stats', 'node', 'views', 'block'];
+  protected static $modules = ['cookieless_stats', 'node', 'views', 'block', 'taxonomy'];
 
   /**
    * {@inheritdoc}
@@ -178,7 +183,10 @@ class DashboardTest extends BrowserTestBase {
     // The title is escaped, never rendered as markup.
     $this->assertSession()->responseContains('My &lt;b&gt;Great&lt;/b&gt; Post');
     $this->assertSession()->responseNotContains('<b>Great</b>');
-    $this->assertSession()->pageTextContains('Blog: Blog page');
+    // A view page without a title of its own is named by the view, and opens
+    // its own stats.
+    $this->assertSession()->elementExists('xpath', '//a[text()="Blog"][contains(@href, "/admin/reports/cookieless-stats/page/view")]');
+    $this->assertSession()->linkByHrefExists('/blog-test');
     $this->assertSession()->pageTextContains('node ' . $gone->id() . ' (deleted)');
     $this->assertSession()->pageTextContains('Visitors');
     $this->assertSame(1, substr_count($this->getSession()->getPage()->getText(), 'visitor-days'));
@@ -191,7 +199,7 @@ class DashboardTest extends BrowserTestBase {
     foreach (['/admin/reports/cookieless-stats/bundle/view:blog', '/admin/reports/cookieless-stats/bundle/view%3Ablog'] as $path) {
       $this->drupalGet($path);
       $this->assertSession()->statusCodeEquals(200);
-      $this->assertSession()->pageTextContains('Blog: Blog page');
+      $this->assertSession()->elementExists('xpath', '//a[text()="Blog"][contains(@href, "/admin/reports/cookieless-stats/page/view")]');
     }
     $this->drupalGet('/admin/reports/cookieless-stats/bundle/view:blog', ['query' => ['range' => 'garbage']]);
     $this->assertSession()->statusCodeEquals(200);
@@ -203,6 +211,64 @@ class DashboardTest extends BrowserTestBase {
     $this->placeBlock('local_tasks_block');
     $this->drupalGet('/node/' . $node->id());
     $this->assertSession()->linkByHrefExists('/node/' . $node->id() . '/stats');
+  }
+
+  /**
+   * Category and view pages break down into the items they list.
+   */
+  public function testListingBreakdown(): void {
+    $this->drupalCreateContentType(['type' => 'article']);
+    Vocabulary::create(['vid' => 'tags', 'name' => 'Tags'])->save();
+    $this->createEntityReferenceField('node', 'article', 'field_tags', 'Tags', 'taxonomy_term', 'default', ['target_bundles' => ['tags']], FieldStorageDefinitionInterface::CARDINALITY_UNLIMITED);
+    $news = Term::create(['vid' => 'tags', 'name' => 'News']);
+    $news->save();
+    $tagged = $this->drupalCreateNode(['type' => 'article', 'title' => 'Tagged Post', 'field_tags' => [$news->id()]]);
+    $untagged = $this->drupalCreateNode(['type' => 'article', 'title' => 'Untagged Post']);
+    $this->createView();
+
+    $this->hit(['t' => 'term', 'k' => (string) $news->id(), 'b' => 'tags'], '/taxonomy/term/1');
+    $this->hit(['t' => 'node', 'k' => (string) $tagged->id(), 'b' => 'article'], '/node/1');
+    $this->hit(['t' => 'node', 'k' => (string) $untagged->id(), 'b' => 'article'], '/node/2');
+    $this->hit(['t' => 'view', 'k' => 'blog:page_1', 'b' => 'blog'], '/blog-test');
+    $this->drupalLogin($this->drupalCreateUser(['view cookieless stats', 'access content']));
+
+    // The dashboard row opens the category's stats, keeping the range.
+    $this->drupalGet('/admin/reports/cookieless-stats', ['query' => ['range' => '7d']]);
+    $this->assertSession()->elementExists('xpath', '//a[text()="News"][contains(@href, "/admin/reports/cookieless-stats/page/term") and contains(@href, "range=7d")]');
+
+    // A category lists the content tagged with it.
+    $this->drupalGet('/admin/reports/cookieless-stats/page/term:' . $news->id());
+    $this->assertSession()->statusCodeEquals(200);
+    $this->assertSession()->pageTextContains('Listed items');
+    $this->assertSession()->linkExists('Tagged Post');
+    $this->assertSession()->linkNotExists('Untagged Post');
+
+    // A view page lists the results of the view.
+    $this->drupalGet('/admin/reports/cookieless-stats/page/view:blog:page_1');
+    $this->assertSession()->statusCodeEquals(200);
+    $this->assertSession()->linkExists('Tagged Post');
+    $this->assertSession()->linkExists('Untagged Post');
+
+    // A vocabulary lists its term pages and rolls up the tagged content.
+    $other = Term::create(['vid' => 'tags', 'name' => 'Sports']);
+    $other->save();
+    $sport = $this->drupalCreateNode(['type' => 'article', 'title' => 'Sport Post', 'field_tags' => [$other->id()]]);
+    $this->hit(['t' => 'term', 'k' => (string) $other->id(), 'b' => 'tags'], '/taxonomy/term/2');
+    $this->hit(['t' => 'node', 'k' => (string) $sport->id(), 'b' => 'article'], '/node/3');
+    $this->drupalGet('/admin/reports/cookieless-stats/bundle/term:tags');
+    $this->assertSession()->statusCodeEquals(200);
+    $terms = $this->assertSession()->elementExists('xpath', '//section[h2[text()="Top pages"]]');
+    $this->assertNotNull($terms->findLink('News'));
+    $this->assertNotNull($terms->findLink('Sports'));
+    $rollup = $this->assertSession()->elementExists('xpath', '//section[h2[text()="Tagged content"]]');
+    $this->assertNotNull($rollup->findLink('Tagged Post'));
+    $this->assertNotNull($rollup->findLink('Sport Post'));
+    $this->assertNull($rollup->findLink('Untagged Post'));
+
+    // A node is not a listing.
+    $this->drupalGet('/admin/reports/cookieless-stats/page/node:' . $tagged->id());
+    $this->assertSession()->statusCodeEquals(200);
+    $this->assertSession()->pageTextNotContains('Listed items');
   }
 
   /**

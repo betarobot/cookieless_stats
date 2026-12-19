@@ -423,6 +423,17 @@
   white-space: nowrap;
 }
 
+.cls-section a.cls-open {
+  color: var(--cls-muted);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.cls-section a.cls-open:hover,
+.cls-section a.cls-open:focus {
+  color: var(--cls-series-1);
+}
+
 .cls-section td.cls-bar-cell {
   width: 2.5rem;
   min-width: 2rem;

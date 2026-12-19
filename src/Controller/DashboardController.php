@@ -10,6 +10,7 @@ use Drupal\cookieless_stats\Report;
 use Drupal\cookieless_stats\Rollup;
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Controller\ControllerBase;
+use Drupal\Core\Database\Connection;
 use Drupal\Core\DependencyInjection\AutowireTrait;
 use Drupal\Core\DependencyInjection\ContainerInjectionInterface;
 use Drupal\Core\Url;
@@ -30,6 +31,16 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
   const DIMENSIONS = ['page', 'bundle', 'path', 'referrer'];
 
   /**
+   * Most items of a listing page that are looked up for its breakdown.
+   */
+  const LISTING_LIMIT = 500;
+
+  /**
+   * Range parameters of the current request, kept on drill-down links.
+   */
+  protected array $rangeQuery = [];
+
+  /**
    * Constructs a DashboardController.
    */
   public function __construct(
@@ -39,6 +50,7 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
     protected LabelResolver $labels,
     protected TimeInterface $time,
     ConfigFactoryInterface $configFactory,
+    protected Connection $database,
   ) {
     $this->configFactory = $configFactory;
   }
@@ -105,6 +117,7 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
     if ($this->rollup->pendingDays()) {
       $this->rollup->run(5);
     }
+    $this->rangeQuery = array_intersect_key($request->query->all(), array_flip(['range', 'from', 'to']));
     $tz = (string) $this->config('system.date')->get('timezone.default') ?: 'UTC';
     return Range::fromQuery($request->query->all(), $this->time->getRequestTime(), $tz);
   }
@@ -135,9 +148,27 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
     elseif ($dim === 'bundle') {
       $keys = $this->bundlePageKeys($dkey);
     }
+    elseif ($dim === 'page') {
+      // A category or a view listing: break it down by the items it lists.
+      $items = $this->listingPageKeys($dkey);
+      if ($items !== NULL) {
+        $section = $this->tableSection($this->t('Listed items'), 'page', $this->report->top($range, 'page', 20, 'pageviews', NULL, $items), 'pageviews');
+        $section['help'] = $this->t('Pages of the items this page lists, such as the posts in a category.');
+        $sections[] = $section;
+      }
+    }
     if ($prefix !== NULL || $keys !== NULL) {
       $sections[] = $this->tableSection($this->t('Top pages'), 'page', $this->report->top($range, 'page', 10, 'pageviews', $prefix, $keys), 'pageviews');
       $sections[] = $this->tableSection($this->t('Landing pages'), 'page', $this->report->landings($range, $prefix, $keys), 'entries');
+    }
+    // A vocabulary also rolls up the content tagged with any of its terms.
+    if ($dim === 'bundle' && str_starts_with($dkey, 'term:') && $keys) {
+      $tagged = $this->taggedPageKeys(array_map(fn($k) => (int) substr($k, 5), $keys));
+      if ($tagged !== NULL) {
+        $section = $this->tableSection($this->t('Tagged content'), 'page', $this->report->top($range, 'page', 20, 'pageviews', NULL, $tagged), 'pageviews');
+        $section['help'] = $this->t('Pages of the content tagged with any term of this vocabulary.');
+        $sections[] = $section;
+      }
     }
     $filtered = $dim === 'page' ? ($this->report->filtered($range, [$dkey])[$dkey] ?? 0) : NULL;
     return $this->build($range, $this->report->kpis($range, $dim, $dkey, $totals), $totals, $sections, $route, $params, $filtered);
@@ -158,6 +189,86 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
     $storage = $this->entityTypeManager()->getStorage($map[$type][0]);
     $ids = $storage->getQuery()->accessCheck(FALSE)->condition($map[$type][1], $bundle)->execute();
     return array_map(fn($id) => $type . ':' . $id, array_values($ids));
+  }
+
+  /**
+   * Returns the page keys of the items a category or view page lists.
+   *
+   * A term page lists the content tagged with the term. A view page is run
+   * with its stored arguments, up to LISTING_LIMIT results.
+   *
+   * @return string[]|null
+   *   The keys, or NULL when the page is not a listing.
+   */
+  protected function listingPageKeys(string $dkey): ?array {
+    [$type, $key] = explode(':', $dkey, 2) + [1 => ''];
+    if ($type === 'term' && ctype_digit($key)) {
+      return $this->taggedPageKeys([(int) $key]);
+    }
+    if ($type !== 'view' || !$this->entityTypeManager()->hasDefinition('view')) {
+      return NULL;
+    }
+    [$view_id, $display_id, $args] = explode(':', $key, 3) + [1 => '', 2 => ''];
+    $config = $this->entityTypeManager()->getStorage('view')->load($view_id);
+    if (!$config) {
+      return NULL;
+    }
+    $view = $config->getExecutable();
+    try {
+      if (!$view->setDisplay($display_id)) {
+        return NULL;
+      }
+      $view->setArguments($args === '' ? [] : explode('/', $args));
+      $view->setItemsPerPage(self::LISTING_LIMIT);
+      $view->setOffset(0);
+      $view->execute();
+      $keys = [];
+      foreach ($view->result as $row) {
+        $entity = $row->_entity ?? NULL;
+        $prefix = match ($entity?->getEntityTypeId()) {
+          'node' => 'node:',
+          'taxonomy_term' => 'term:',
+          default => NULL,
+        };
+        if ($prefix !== NULL) {
+          $keys[] = $prefix . $entity->id();
+        }
+      }
+      return $keys;
+    }
+    catch (\Exception) {
+      // A broken view must not break the report.
+      return NULL;
+    }
+    finally {
+      $view->destroy();
+    }
+  }
+
+  /**
+   * Returns the page keys of the content tagged with any of the given terms.
+   *
+   * Read from core's taxonomy index, which holds published content only.
+   *
+   * @param int[] $tids
+   *   The term ids.
+   *
+   * @return string[]|null
+   *   Up to LISTING_LIMIT keys, most recently tagged first, or NULL without
+   *   the taxonomy index.
+   */
+  protected function taggedPageKeys(array $tids): ?array {
+    if (!$tids || !$this->database->schema()->tableExists('taxonomy_index')) {
+      return $tids ? NULL : [];
+    }
+    $query = $this->database->select('taxonomy_index', 'ti')
+      ->condition('ti.tid', $tids, 'IN')
+      ->groupBy('ti.nid')
+      ->range(0, self::LISTING_LIMIT);
+    $query->addField('ti', 'nid');
+    $query->addExpression('MAX(ti.created)', 'latest');
+    $query->orderBy('latest', 'DESC');
+    return array_map(fn($nid) => 'node:' . $nid, $query->execute()->fetchCol());
   }
 
   /**
@@ -197,7 +308,7 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
     $max = max(array_merge([0], array_column($rows, $metric)));
     $table_rows = [];
     foreach ($rows as $row) {
-      $cells = [$this->labelCell($row), $row['pageviews'], $row['visitors']];
+      $cells = [$this->labelCell($row, $dim), $row['pageviews'], $row['visitors']];
       if ($filtered !== NULL) {
         $cells[] = $filtered[$row['dkey']] ?? 0;
       }
@@ -241,7 +352,7 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
     $table_rows = [];
     foreach ($rows as $row) {
       $table_rows[] = [
-        $this->labelCell($row),
+        $this->labelCell($row, 'page'),
         $row['filtered'],
         $row['pageviews'],
         $this->barCell($row['filtered'], $max),
@@ -302,7 +413,7 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
     $rows = $this->labels->annotate('bundle', $rows);
     $table_rows = [];
     foreach ($rows as $row) {
-      $url = Url::fromRoute('cookieless_stats.detail', ['dim' => 'bundle', 'dkey' => $row['dkey']]);
+      $url = $this->detailUrl('bundle', $row['dkey']);
       $table_rows[] = [
         ['data' => ['#type' => 'link', '#title' => $row['label'], '#url' => $url]],
         $row['pageviews'],
@@ -341,13 +452,42 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
   }
 
   /**
-   * Builds the label cell of a row: a link when it has a URL.
+   * Builds the label cell of a row.
+   *
+   * A page opens its own stats, with a second link to the page itself. Other
+   * rows link to their URL, when they have one.
    */
-  protected function labelCell(array $row): array|string {
+  protected function labelCell(array $row, string $dim): array|string {
+    if ($dim === 'page') {
+      $data = [
+        'stats' => ['#type' => 'link', '#title' => $row['label'], '#url' => $this->detailUrl('page', $row['dkey'])],
+      ];
+      if ($row['url'] instanceof Url) {
+        $data['open'] = [
+          '#type' => 'link',
+          '#title' => '↗',
+          '#url' => $row['url'],
+          '#prefix' => ' ',
+          '#attributes' => [
+            'class' => ['cls-open'],
+            'title' => $this->t('Open the page'),
+            'aria-label' => $this->t('Open @label', ['@label' => $row['label']]),
+          ],
+        ];
+      }
+      return ['data' => $data];
+    }
     if ($row['url'] instanceof Url) {
       return ['data' => ['#type' => 'link', '#title' => $row['label'], '#url' => $row['url']]];
     }
     return $row['label'];
+  }
+
+  /**
+   * Builds a drill-down link that keeps the selected date range.
+   */
+  protected function detailUrl(string $dim, string $dkey): Url {
+    return Url::fromRoute('cookieless_stats.detail', ['dim' => $dim, 'dkey' => $dkey], ['query' => $this->rangeQuery]);
   }
 
   /**
