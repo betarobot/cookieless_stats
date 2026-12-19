@@ -454,7 +454,8 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
   /**
    * Builds the label cell of a row.
    *
-   * A page opens its own stats, with a second link to the page itself. Other
+   * A page opens its own stats, with a second link to the page itself and
+   * its kind, such as the content type, beside the name. Other
    * rows link to their URL, when they have one.
    */
   protected function labelCell(array $row, string $dim): array|string {
@@ -473,6 +474,13 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
             'title' => $this->t('Open the page'),
             'aria-label' => $this->t('Open @label', ['@label' => $row['label']]),
           ],
+        ];
+      }
+      if (($row['kind'] ?? '') !== '') {
+        $data['kind'] = [
+          '#type' => 'inline_template',
+          '#template' => ' <span class="cls-kind">{{ kind }}</span>',
+          '#context' => ['kind' => $row['kind']],
         ];
       }
       return ['data' => $data];

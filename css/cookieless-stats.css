@@ -434,6 +434,19 @@
   color: var(--cls-series-1);
 }
 
+.cls-section .cls-kind {
+  display: inline-block;
+  margin-left: 0.25em;
+  padding: 0 0.4em;
+  border: 1px solid var(--cls-grid);
+  border-radius: 0.25rem;
+  color: var(--cls-muted);
+  font-size: 0.75em;
+  line-height: 1.5;
+  white-space: nowrap;
+  vertical-align: 0.1em;
+}
+
 .cls-section td.cls-bar-cell {
   width: 2.5rem;
   min-width: 2rem;

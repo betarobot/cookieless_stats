@@ -3,7 +3,9 @@
 namespace Drupal\cookieless_stats;
 
 use Drupal\Core\Config\ConfigFactoryInterface;
+use Drupal\Core\Entity\EntityTypeBundleInfoInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Drupal\Core\Extension\ModuleExtensionList;
 use Drupal\Core\Extension\ModuleHandlerInterface;
 use Drupal\Core\Path\PathValidatorInterface;
 use Drupal\Core\Routing\RouteProviderInterface;
@@ -34,6 +36,8 @@ class LabelResolver {
     protected ModuleHandlerInterface $moduleHandler,
     protected RouteProviderInterface $routeProvider,
     protected PathValidatorInterface $pathValidator,
+    protected EntityTypeBundleInfoInterface $bundleInfo,
+    protected ModuleExtensionList $moduleList,
   ) {}
 
   /**
@@ -42,7 +46,7 @@ class LabelResolver {
   const UNLINKED_ROUTES = ['system.401', 'system.403', 'system.404', 'system.4xx'];
 
   /**
-   * Adds "label" and "url" (Url or NULL) to rows that have a dkey.
+   * Adds "label", "kind" and "url" (Url or NULL) to rows that have a dkey.
    *
    * @param string $dim
    *   The dimension of the rows: page, bundle, path, referrer or other.
@@ -50,12 +54,15 @@ class LabelResolver {
    *   Rows as returned by Report::top().
    *
    * @return array[]
-   *   The rows, with labels. Labels are plain text; escape on output.
+   *   The rows, with labels. Labels and kinds are plain text; escape on
+   *   output. The kind names what sort of page a row is, such as a content
+   *   type, a vocabulary, "View" or "System", or is '' when unknown.
    */
   public function annotate(string $dim, array $rows): array {
     $labels = $this->resolve($dim, array_column($rows, 'dkey'));
     foreach ($rows as &$row) {
       $row['label'] = $labels[$row['dkey']]['label'];
+      $row['kind'] = $labels[$row['dkey']]['kind'];
       $row['url'] = $labels[$row['dkey']]['url'];
     }
     return $rows;
@@ -77,14 +84,14 @@ class LabelResolver {
    *   The keys.
    *
    * @return array[]
-   *   For each key: label (string) and url (Url or NULL).
+   *   For each key: label (string), kind (string) and url (Url or NULL).
    */
   protected function resolve(string $dim, array $dkeys): array {
     $dkeys = array_values(array_unique(array_map('strval', $dkeys)));
     $out = [];
     if (!in_array($dim, ['page', 'bundle'], TRUE)) {
       foreach ($dkeys as $dkey) {
-        $out[$dkey] = ['label' => $dkey, 'url' => NULL];
+        $out[$dkey] = ['label' => $dkey, 'kind' => '', 'url' => NULL];
       }
       return $this->alter($out, $dim);
     }
@@ -122,9 +129,9 @@ class LabelResolver {
     }
 
     foreach ($parsed as $dkey => [$type, $key]) {
-      $out[$dkey] = $dim === 'bundle'
+      $out[$dkey] = ($dim === 'bundle'
         ? $this->bundleLabel($type, $key, $entities)
-        : $this->pageLabel($type, $key, $entities);
+        : $this->pageLabel($type, $key, $entities)) + ['kind' => ''];
     }
 
     // A front page served by a view or a route has no title of its own worth
@@ -132,10 +139,8 @@ class LabelResolver {
     $front = $dim === 'page' ? $this->frontKey() : NULL;
     $front_is_entity = $front !== NULL && preg_match('/^(node|term):/', $front);
     if ($front !== NULL && !$front_is_entity && isset($out[$front])) {
-      $out[$front] = [
-        'label' => (string) $this->t('Front page'),
-        'url' => Url::fromRoute('<front>'),
-      ];
+      $out[$front]['label'] = (string) $this->t('Front page');
+      $out[$front]['url'] = Url::fromRoute('<front>');
     }
 
     $out = $this->alter($out, $dim);
@@ -147,7 +152,7 @@ class LabelResolver {
   }
 
   /**
-   * Lets other modules name keys, keeping every key and its label a string.
+   * Lets other modules name keys, keeping every key, label and kind a string.
    */
   protected function alter(array $out, string $dim): array {
     $altered = $out;
@@ -155,7 +160,12 @@ class LabelResolver {
     foreach ($out as $dkey => $default) {
       $label = $altered[$dkey]['label'] ?? NULL;
       if (is_scalar($label) || $label instanceof \Stringable) {
-        $out[$dkey] = ['label' => (string) $label, 'url' => $altered[$dkey]['url'] ?? NULL];
+        $kind = $altered[$dkey]['kind'] ?? '';
+        $out[$dkey] = [
+          'label' => (string) $label,
+          'kind' => is_scalar($kind) || $kind instanceof \Stringable ? (string) $kind : '',
+          'url' => $altered[$dkey]['url'] ?? NULL,
+        ];
       }
     }
     return $out;
@@ -172,7 +182,11 @@ class LabelResolver {
         if (!$entity) {
           return ['label' => "$type $key (deleted)", 'url' => NULL];
         }
-        return ['label' => (string) $entity->label(), 'url' => $entity->toUrl()];
+        return [
+          'label' => (string) $entity->label(),
+          'kind' => $this->bundleName($entity->getEntityTypeId(), $entity->bundle()),
+          'url' => $entity->toUrl(),
+        ];
 
       case 'view':
         [$view_id, $display_id, $args] = explode(':', $key, 3) + [1 => '', 2 => ''];
@@ -186,18 +200,48 @@ class LabelResolver {
         if ($arg_list) {
           $label .= ': ' . implode(', ', $arg_list);
         }
-        return ['label' => $label, 'url' => $this->routeUrl("view.$view_id.$display_id", $arg_list)];
+        return [
+          'label' => $label,
+          'kind' => (string) $this->t('View'),
+          'url' => $this->routeUrl("view.$view_id.$display_id", $arg_list),
+        ];
 
       case 'route':
         $route = $this->route($key);
         return [
           'label' => $route ? $this->routeTitle($route, $key) : $key,
+          'kind' => $this->routeKind($key),
           'url' => $route ? $this->routeUrl($key) : NULL,
         ];
 
       default:
         return ['label' => "$type:$key", 'url' => NULL];
     }
+  }
+
+  /**
+   * Returns the human name of an entity bundle, or '' when it is unknown.
+   */
+  protected function bundleName(string $entity_type, string $bundle): string {
+    $info = $this->bundleInfo->getBundleInfo($entity_type);
+    return isset($info[$bundle]['label']) ? (string) $info[$bundle]['label'] : '';
+  }
+
+  /**
+   * Names the sort of page a route serves.
+   *
+   * System routes, such as the error pages, are "System". Others are named
+   * by the module their name starts with, as core and contrib routes are.
+   */
+  protected function routeKind(string $name): string {
+    $module = strstr($name, '.', TRUE);
+    if ($module === 'system') {
+      return (string) $this->t('System');
+    }
+    if ($module !== FALSE && $this->moduleHandler->moduleExists($module)) {
+      return $this->moduleList->getName($module);
+    }
+    return '';
   }
 
   /**

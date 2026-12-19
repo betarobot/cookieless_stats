@@ -52,6 +52,9 @@ class LabelResolverTest extends KernelTestBase {
     $rows = $labels->annotate('page', [['dkey' => 'forum:12'], ['dkey' => 'view:related:page_1:7/news'], ['dkey' => 'route:user.login']]);
     $this->assertSame(['General forum', 'Related to Food', 'Log in'], array_column($rows, 'label'));
     $this->assertSame('/user/login', $rows[2]['url']->toString());
+    // A route is of the kind of the module its name starts with; an unknown
+    // type has none.
+    $this->assertSame(['', 'View', 'User'], array_column($rows, 'kind'));
   }
 
   /**
@@ -86,6 +89,7 @@ class LabelResolverTest extends KernelTestBase {
     $this->assertSame('/stories', $rows[0]['url']->toString());
     $this->assertSame('/stories/7', $rows[1]['url']->toString());
     $this->assertSame('/stories/archive', $rows[2]['url']->toString());
+    $this->assertSame(['View', 'View', 'View', 'System', ''], array_column($rows, 'kind'));
     // Error pages and missing routes are not linked.
     $this->assertNull($rows[3]['url']);
     $this->assertNull($rows[4]['url']);
@@ -94,6 +98,7 @@ class LabelResolverTest extends KernelTestBase {
     $this->config('system.site')->set('page.front', '/stories')->save();
     $rows = $labels->annotate('page', [['dkey' => 'view:stories:page_1']]);
     $this->assertSame('Front page', $rows[0]['label']);
+    $this->assertSame('View', $rows[0]['kind']);
     $this->assertSame('/', $rows[0]['url']->toString());
   }
 

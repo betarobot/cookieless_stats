@@ -50,6 +50,9 @@ function hook_cookieless_stats_page_context_alter(array &$context, RouteMatchInt
  *   Keyed by dimension key, such as "node:5" or "view:frontpage:page_1" for
  *   the page dimension. Each value has:
  *   - label: plain text label; escaped on output.
+ *   - kind: plain text name of the sort of page, such as a content type,
+ *     a vocabulary, "View" or "System"; '' when unknown. Shown beside the
+ *     label on page rows.
  *   - url: a \Drupal\Core\Url to link to, or NULL.
  *   Keys core does not know are labelled with the key itself.
  * @param string $dim

@@ -188,6 +188,9 @@ class DashboardTest extends BrowserTestBase {
     $this->assertSession()->elementExists('xpath', '//a[text()="Blog"][contains(@href, "/admin/reports/cookieless-stats/page/view")]');
     $this->assertSession()->linkByHrefExists('/blog-test');
     $this->assertSession()->pageTextContains('node ' . $gone->id() . ' (deleted)');
+    // Each page row carries its kind: the content type, or View.
+    $this->assertSession()->elementTextEquals('xpath', '(//td[a[contains(text(), "Great")]]/span[@class="cls-kind"])[1]', 'Article');
+    $this->assertSession()->elementTextEquals('xpath', '(//td[a[text()="Blog"]]/span[@class="cls-kind"])[1]', 'View');
     $this->assertSession()->pageTextContains('Visitors');
     $this->assertSame(1, substr_count($this->getSession()->getPage()->getText(), 'visitor-days'));
     $this->assertSession()->elementsCount('css', '.cls-legend li', 2);

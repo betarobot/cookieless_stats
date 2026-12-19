@@ -38,7 +38,7 @@ services:
     class: Drupal\cookieless_stats\ChartBuilder
   cookieless_stats.labels:
     class: Drupal\cookieless_stats\LabelResolver
-    arguments: ['@entity_type.manager', '@config.factory', '@module_handler', '@router.route_provider', '@path.validator']
+    arguments: ['@entity_type.manager', '@config.factory', '@module_handler', '@router.route_provider', '@path.validator', '@entity_type.bundle.info', '@extension.list.module']
   cookieless_stats.route_subscriber:
     class: Drupal\cookieless_stats\Routing\RouteSubscriber
     arguments: ['@config.factory', '@state', '@cache_tags.invalidator', '@router.builder']
