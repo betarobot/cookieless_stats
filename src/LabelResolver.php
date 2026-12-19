@@ -5,7 +5,13 @@ namespace Drupal\cookieless_stats;
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Extension\ModuleHandlerInterface;
+use Drupal\Core\Path\PathValidatorInterface;
+use Drupal\Core\Routing\RouteProviderInterface;
 use Drupal\Core\StringTranslation\StringTranslationTrait;
+use Drupal\Core\StringTranslation\TranslatableMarkup;
+use Drupal\Core\Url;
+use Symfony\Component\Routing\Exception\RouteNotFoundException;
+use Symfony\Component\Routing\Route;
 
 /**
  * Turns aggregate dimension keys into plain-text labels and links.
@@ -26,7 +32,14 @@ class LabelResolver {
     protected EntityTypeManagerInterface $entityTypeManager,
     protected ConfigFactoryInterface $configFactory,
     protected ModuleHandlerInterface $moduleHandler,
+    protected RouteProviderInterface $routeProvider,
+    protected PathValidatorInterface $pathValidator,
   ) {}
+
+  /**
+   * Routes whose pages are reached by an error, never by a link.
+   */
+  const UNLINKED_ROUTES = ['system.401', 'system.403', 'system.404', 'system.4xx'];
 
   /**
    * Adds "label" and "url" (Url or NULL) to rows that have a dkey.
@@ -113,10 +126,21 @@ class LabelResolver {
         ? $this->bundleLabel($type, $key, $entities)
         : $this->pageLabel($type, $key, $entities);
     }
+
+    // A front page served by a view or a route has no title of its own worth
+    // showing; an entity keeps its title and is marked after the alter hook.
+    $front = $dim === 'page' ? $this->frontKey() : NULL;
+    $front_is_entity = $front !== NULL && preg_match('/^(node|term):/', $front);
+    if ($front !== NULL && !$front_is_entity && isset($out[$front])) {
+      $out[$front] = [
+        'label' => (string) $this->t('Front page'),
+        'url' => Url::fromRoute('<front>'),
+      ];
+    }
+
     $out = $this->alter($out, $dim);
 
-    $front = $this->frontKey();
-    if ($dim === 'page' && $front !== NULL && isset($out[$front])) {
+    if ($front_is_entity && isset($out[$front])) {
       $out[$front]['label'] .= ' ' . $this->t('(front)');
     }
     return $out;
@@ -156,18 +180,125 @@ class LabelResolver {
         if (!$view) {
           return ['label' => "view $key (deleted)", 'url' => NULL];
         }
-        $display = $view->get('display')[$display_id]['display_title'] ?? $display_id;
-        $label = $view->label() . ': ' . $display;
-        if ($args !== '') {
-          $label .= ': ' . implode(', ', explode('/', $args));
+        $displays = $view->get('display');
+        $arg_list = $args === '' ? [] : explode('/', $args);
+        $label = $this->viewLabel((string) $view->label(), $displays, $display_id);
+        if ($arg_list) {
+          $label .= ': ' . implode(', ', $arg_list);
         }
-        return ['label' => $label, 'url' => NULL];
+        return ['label' => $label, 'url' => $this->routeUrl("view.$view_id.$display_id", $arg_list)];
 
       case 'route':
-        return ['label' => $key, 'url' => NULL];
+        $route = $this->route($key);
+        return [
+          'label' => $route ? $this->routeTitle($route, $key) : $key,
+          'url' => $route ? $this->routeUrl($key) : NULL,
+        ];
 
       default:
         return ['label' => "$type:$key", 'url' => NULL];
+    }
+  }
+
+  /**
+   * Names a view display by its title, or by the view when it has none.
+   *
+   * The display name is added when an earlier page display of the same view
+   * already has that label, so a tag page does not read as the main page.
+   */
+  protected function viewLabel(string $view_label, array $displays, string $display_id): string {
+    $label = $this->viewTitle($displays, $display_id) ?: $view_label;
+    foreach ($displays as $id => $display) {
+      if ($id === $display_id) {
+        break;
+      }
+      if (($display['display_plugin'] ?? '') === 'page' && ($this->viewTitle($displays, (string) $id) ?: $view_label) === $label) {
+        return $label . ': ' . ($displays[$display_id]['display_title'] ?? $display_id);
+      }
+    }
+    return $label;
+  }
+
+  /**
+   * Returns the title a view display sets, or '' when it has none.
+   *
+   * A title with placeholders for arguments is not used: the arguments are
+   * stored apart and shown after the label.
+   */
+  protected function viewTitle(array $displays, string $display_id): string {
+    $title = $displays[$display_id]['display_options']['title']
+      ?? $displays['default']['display_options']['title']
+      ?? '';
+    $title = is_string($title) ? trim($title) : '';
+    if ($title === '' || preg_match('/%\d|\{\{|\[\w+:/', $title)) {
+      return '';
+    }
+    return $title;
+  }
+
+  /**
+   * Loads a route by name, or returns NULL when it no longer exists.
+   */
+  protected function route(string $name): ?Route {
+    try {
+      return $this->routeProvider->getRouteByName($name);
+    }
+    catch (RouteNotFoundException) {
+      return NULL;
+    }
+  }
+
+  /**
+   * Returns the static title of a route, or its name when it has none.
+   */
+  protected function routeTitle(Route $route, string $name): string {
+    $title = $route->getDefault('_title');
+    // Routes declared with the #[Route] attribute carry translated markup.
+    if ($title instanceof \Stringable) {
+      return (string) $title !== '' ? (string) $title : $name;
+    }
+    if (!is_string($title) || $title === '') {
+      return $name;
+    }
+    $arguments = $route->getDefault('_title_arguments');
+    $context = $route->getDefault('_title_context');
+    // phpcs:ignore Drupal.Semantics.FunctionT.NotLiteralString
+    return (string) new TranslatableMarkup($title, is_array($arguments) ? $arguments : [], is_string($context) ? ['context' => $context] : []);
+  }
+
+  /**
+   * Builds a link to a route, filling its path variables with $args in order.
+   *
+   * @return \Drupal\Core\Url|null
+   *   The URL, or NULL when the route is gone, is only reached by an error,
+   *   does not answer GET, or needs a value that $args does not give.
+   */
+  protected function routeUrl(string $name, array $args = []): ?Url {
+    if (in_array($name, self::UNLINKED_ROUTES, TRUE)) {
+      return NULL;
+    }
+    $route = $this->route($name);
+    $methods = $route ? $route->getMethods() : [];
+    if (!$route || ($methods && !in_array('GET', $methods, TRUE))) {
+      return NULL;
+    }
+    try {
+      $params = [];
+      foreach (array_values($route->compile()->getPathVariables()) as $i => $var) {
+        if (isset($args[$i])) {
+          $params[$var] = $args[$i];
+        }
+        elseif (!$route->hasDefault($var)) {
+          return NULL;
+        }
+      }
+      $url = Url::fromRoute($name, $params);
+      // Fail here rather than while the dashboard renders.
+      $url->toString();
+      return $url;
+    }
+    catch (\Exception) {
+      return NULL;
     }
   }
 
@@ -196,13 +327,26 @@ class LabelResolver {
    */
   protected function frontKey(): ?string {
     $front = (string) $this->configFactory->get('system.site')->get('page.front');
-    if (preg_match('#^/node/(\d+)$#', $front, $m)) {
-      return 'node:' . $m[1];
+    if ($front === '') {
+      return NULL;
     }
-    if (preg_match('#^/taxonomy/term/(\d+)$#', $front, $m)) {
-      return 'term:' . $m[1];
+    $url = $this->pathValidator->getUrlIfValidWithoutAccessCheck($front);
+    if (!$url || !$url->isRouted()) {
+      return NULL;
     }
-    return NULL;
+    $name = $url->getRouteName();
+    $params = $url->getRouteParameters();
+    if ($name === 'entity.node.canonical' && isset($params['node'])) {
+      return 'node:' . $params['node'];
+    }
+    if ($name === 'entity.taxonomy_term.canonical' && isset($params['taxonomy_term'])) {
+      return 'term:' . $params['taxonomy_term'];
+    }
+    $route = $this->route($name);
+    if ($route && $route->hasDefault('view_id') && $route->hasDefault('display_id')) {
+      return 'view:' . $route->getDefault('view_id') . ':' . $route->getDefault('display_id');
+    }
+    return 'route:' . $name;
   }
 
 }
