@@ -64,7 +64,7 @@ class PageAttachments {
       'endpoint' => Url::fromRoute('cookieless_stats.hit')->toString(),
       'ctx' => $json,
       'sig' => $this->pageContext->sign($json),
-      'dnt' => (bool) $config->get('honor_gpc_dnt'),
+      'ps' => (string) $config->get('privacy_signals'),
       'eng' => (bool) $config->get('require_engagement'),
       'dl' => array_values((array) $config->get('download_extensions')),
       'dlr' => Url::fromRoute('cookieless_stats.download')->toString() . '/',

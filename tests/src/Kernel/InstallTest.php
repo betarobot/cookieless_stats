@@ -145,4 +145,29 @@ class InstallTest extends KernelTestBase {
     $this->assertTrue($this->config('cookieless_stats.settings')->get('require_engagement'));
   }
 
+  /**
+   * Update 10007 maps the privacy checkbox to the three-way setting.
+   */
+  public function testUpdate10007(): void {
+    $this->container->get('module_handler')->loadInclude('cookieless_stats', 'install');
+    $storage = $this->container->get('config.storage');
+    foreach ([[TRUE, 'reduce'], [FALSE, 'ignore'], [NULL, 'reduce']] as [$old, $new]) {
+      // Write the old shape to storage directly: it no longer has a schema.
+      $data = $storage->read('cookieless_stats.settings');
+      unset($data['privacy_signals']);
+      if ($old !== NULL) {
+        $data['honor_gpc_dnt'] = $old;
+      }
+      $storage->write('cookieless_stats.settings', $data);
+      $this->container->get('config.factory')->reset('cookieless_stats.settings');
+      cookieless_stats_update_10007();
+      $config = $this->config('cookieless_stats.settings');
+      $this->assertSame($new, $config->get('privacy_signals'), var_export($old, TRUE));
+      $this->assertNull($config->get('honor_gpc_dnt'));
+    }
+    $this->config('cookieless_stats.settings')->set('privacy_signals', 'exclude')->save();
+    cookieless_stats_update_10007();
+    $this->assertSame('exclude', $this->config('cookieless_stats.settings')->get('privacy_signals'));
+  }
+
 }

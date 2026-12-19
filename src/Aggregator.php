@@ -50,7 +50,10 @@ class Aggregator {
       ->orderBy('h.hid')
       ->execute();
     foreach ($result as $hit) {
-      $exit_hids[(int) $hit->vid] = (int) $hit->hid;
+      // Reduced hits (vid 0) belong to no visit.
+      if ((int) $hit->vid !== 0) {
+        $exit_hids[(int) $hit->vid] = (int) $hit->hid;
+      }
     }
 
     $groups = [];
@@ -59,7 +62,7 @@ class Aggregator {
       ->condition('h.day', $day)
       ->execute();
     foreach ($result as $hit) {
-      $exit = $exit_hids[(int) $hit->vid] === (int) $hit->hid;
+      $exit = ($exit_hids[(int) $hit->vid] ?? NULL) === (int) $hit->hid;
       $this->add($groups, 'total', '', $hit, $exit);
       $this->add($groups, 'path', $hit->path, $hit, $exit);
       $this->add($groups, 'page', $hit->type . ':' . $hit->pkey, $hit, $exit);
@@ -114,7 +117,10 @@ class Aggregator {
       ->execute();
     foreach ($result as $download) {
       $groups[$download->file]['count'] = ($groups[$download->file]['count'] ?? 0) + 1;
-      $groups[$download->file]['visitors'][$download->visitor] = TRUE;
+      $groups[$download->file]['visitors'] ??= [];
+      if ($download->visitor !== '') {
+        $groups[$download->file]['visitors'][$download->visitor] = TRUE;
+      }
     }
     $rows = [];
     foreach ($groups as $file => $group) {
@@ -182,12 +188,16 @@ class Aggregator {
 
   /**
    * Adds a hit to a dimension group.
+   *
+   * A reduced hit (no visitor hash) adds a page view only.
    */
   protected function add(array &$groups, string $dim, string $dkey, object $hit, bool $exit): void {
     $group = &$groups[$dim][$dkey];
     $group['pageviews'] = ($group['pageviews'] ?? 0) + 1;
-    $group['visitors'][$hit->visitor] = TRUE;
-    $group['visits'][$hit->vid] = TRUE;
+    if ($hit->visitor !== '') {
+      $group['visitors'][$hit->visitor] = TRUE;
+      $group['visits'][$hit->vid] = TRUE;
+    }
     $group['entries'] = ($group['entries'] ?? 0) + (int) $hit->is_entry;
     $group['exits'] = ($group['exits'] ?? 0) + ($exit ? 1 : 0);
   }

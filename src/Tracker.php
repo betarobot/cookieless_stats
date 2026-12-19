@@ -103,7 +103,7 @@ class Tracker {
       return FALSE;
     }
 
-    $visitor = $this->accept($request, $config, TRUE, $ctx['t'] . ':' . $ctx['k']);
+    $visitor = $this->accept($request, $config, TRUE, $ctx['t'] . ':' . $ctx['k'], ($data['g'] ?? NULL) === 1);
     if ($visitor === NULL) {
       return FALSE;
     }
@@ -118,10 +118,17 @@ class Tracker {
     $day = Range::dayOf($now, $tz);
     $hour = (int) (new \DateTimeImmutable('@' . $now))->setTimezone(new \DateTimeZone($tz))->format('G');
 
-    [$ref_host, $ref_path] = $this->parseReferrer($r, $request->getHost());
-    $device = UserAgent::device($ua);
-    $browser = UserAgent::browser($ua);
-    $visit = $this->visitResolver->resolve($visitor, $day, $now, $path, $ref_path, $ref_host, $ctx, $device, $browser);
+    if ($visitor === '') {
+      // A reduced hit: no visit, referrer, device or browser.
+      [$ref_host, $device, $browser] = ['', '', ''];
+      $visit = ['vid' => 0, 'is_entry' => FALSE];
+    }
+    else {
+      [$ref_host, $ref_path] = $this->parseReferrer($r, $request->getHost());
+      $device = UserAgent::device($ua);
+      $browser = UserAgent::browser($ua);
+      $visit = $this->visitResolver->resolve($visitor, $day, $now, $path, $ref_path, $ref_host, $ctx, $device, $browser);
+    }
 
     $this->database->insert('cookieless_stats_hit')->fields([
       'ts' => $now,
@@ -178,12 +185,31 @@ class Tracker {
    * limits. A beacon must also come from a page on this site. A request
    * that passes is registered with the flood control.
    *
+   * A request with a privacy signal is rejected in exclude mode. In reduce
+   * mode it is accepted without a visitor hash and only the per-IP flood
+   * limit applies.
+   *
+   * @param \Symfony\Component\HttpFoundation\Request $request
+   *   The request.
+   * @param \Drupal\Core\Config\ImmutableConfig $config
+   *   The module settings.
+   * @param bool $beacon
+   *   Whether the request is a beacon.
+   * @param string $page
+   *   The page key, for the rejected count.
+   * @param bool $client_signal
+   *   Whether the beacon reported a privacy signal the browser exposes to
+   *   scripts, in case it did not send the header.
+   *
    * @return string|null
-   *   The visitor hash, or NULL when the request must not be recorded.
+   *   The visitor hash, '' for a reduced request, or NULL when the request
+   *   must not be recorded.
    */
-  protected function accept(Request $request, ImmutableConfig $config, bool $beacon, string $page): ?string {
-    if ($config->get('honor_gpc_dnt')
-      && ($request->headers->get('Sec-GPC') === '1' || $request->headers->get('DNT') === '1')) {
+  protected function accept(Request $request, ImmutableConfig $config, bool $beacon, string $page, bool $client_signal = FALSE): ?string {
+    $mode = (string) $config->get('privacy_signals');
+    $signal = $client_signal || $request->headers->get('Sec-GPC') === '1' || $request->headers->get('DNT') === '1';
+    $reduced = $signal && $mode === 'reduce';
+    if ($signal && $mode === 'exclude') {
       $this->reject($request, $config, $page, 'privacy');
       return NULL;
     }
@@ -196,10 +222,10 @@ class Tracker {
       return NULL;
     }
     $this->flagPrivateClientIp($request);
-    $visitor = $this->hasher->hash($request);
+    $visitor = $reduced ? '' : $this->hasher->hash($request);
     $limit = (int) $config->get('flood_limit');
     $window = (int) $config->get('flood_window');
-    if (!$this->flood->isAllowed('cookieless_stats.hit', $limit, $window, $visitor)) {
+    if (!$reduced && !$this->flood->isAllowed('cookieless_stats.hit', $limit, $window, $visitor)) {
       $this->reject($request, $config, $page, 'flood');
       return NULL;
     }
@@ -210,7 +236,9 @@ class Tracker {
       $this->reject($request, $config, $page, 'flood');
       return NULL;
     }
-    $this->flood->register('cookieless_stats.hit', $window, $visitor);
+    if (!$reduced) {
+      $this->flood->register('cookieless_stats.hit', $window, $visitor);
+    }
     $this->flood->register('cookieless_stats.hit_ip', $window, $ip);
     return $visitor;
   }

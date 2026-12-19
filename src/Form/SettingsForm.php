@@ -89,10 +89,16 @@ class SettingsForm extends ConfigFormBase {
       '#default_value' => $config->get('excluded_paths'),
       '#rows' => 4,
     ];
-    $form['honor_gpc_dnt'] = [
-      '#type' => 'checkbox',
-      '#title' => $this->t('Honor Global Privacy Control and Do Not Track'),
-      '#default_value' => $config->get('honor_gpc_dnt'),
+    $form['privacy_signals'] = [
+      '#type' => 'radios',
+      '#title' => $this->t('Global Privacy Control and Do Not Track'),
+      '#options' => [
+        'reduce' => $this->t('Reduce: count the page view and download, without a visitor identifier'),
+        'exclude' => $this->t('Exclude: record nothing'),
+        'ignore' => $this->t('Ignore: count like any other visitor'),
+      ],
+      '#description' => $this->t('Reduced page views count toward page views per page and per hour, but not toward visitors, visits, landing and exit pages, referrers, devices or browsers.'),
+      '#default_value' => $config->get('privacy_signals'),
     ];
     $form['require_engagement'] = [
       '#type' => 'checkbox',
@@ -212,7 +218,7 @@ class SettingsForm extends ConfigFormBase {
     $this->config('cookieless_stats.settings')
       ->set('excluded_roles', array_values(array_filter($form_state->getValue('excluded_roles'))))
       ->set('excluded_paths', trim((string) $form_state->getValue('excluded_paths')))
-      ->set('honor_gpc_dnt', (bool) $form_state->getValue('honor_gpc_dnt'))
+      ->set('privacy_signals', (string) $form_state->getValue('privacy_signals'))
       ->set('require_engagement', (bool) $form_state->getValue('require_engagement'))
       ->set('bot_patterns', $patterns)
       ->set('download_extensions', $this->parseExtensions((string) $form_state->getValue('download_extensions')))

@@ -105,9 +105,12 @@
         if (!settings) {
           return;
         }
-        if (settings.dnt && (navigator.globalPrivacyControl === true || navigator.doNotTrack === '1')) {
+        const signal = navigator.globalPrivacyControl === true || navigator.doNotTrack === '1';
+        if (signal && settings.ps === 'exclude') {
           return;
         }
+        // In reduce mode, tell the server in case the header was not sent.
+        const reduced = signal && settings.ps === 'reduce' ? { g: 1 } : {};
         if (navigator.webdriver === true) {
           return;
         }
@@ -117,6 +120,7 @@
             r: document.referrer,
             c: settings.ctx,
             s: settings.sig,
+            ...reduced,
           });
         };
         whenShown(() => {
@@ -159,6 +163,7 @@
             p: window.location.pathname,
             c: settings.ctx,
             s: settings.sig,
+            ...reduced,
           });
         };
         document.addEventListener('click', onClick, true);

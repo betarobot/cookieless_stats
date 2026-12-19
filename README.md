@@ -63,8 +63,14 @@ Settings are at `/admin/config/system/cookieless-stats`
 - Excluded roles (default: administrator).
 - Excluded paths, one per line, `*` is a wildcard (default: `/admin/*`,
   `/user/*`, `/batch*`).
-- Honor Global Privacy Control and Do Not Track (default: on). When on, the
-  beacon does not send anything for visitors who have either signal set.
+- Global Privacy Control and Do Not Track (default: reduce). For visitors
+  who send either signal:
+  - Reduce: the page view or download is counted without a visitor
+    identifier. It adds to page views per page and per hour, but not to
+    visitors, visits, landing and exit pages, referrers, devices or
+    browsers. Only the per-IP flood limit applies.
+  - Exclude: nothing is recorded; the beacon is not sent.
+  - Ignore: counted like any other visitor.
 - Count a page view only after the visitor engages (default: off). When on,
   the page view waits for a scroll, click, tap or key press, or for the page
   to be visible for 2 seconds. This filters bots that load pages without
@@ -261,7 +267,9 @@ apply role exclusion; it sets and stores no cookie of its own.
 > rough device and browser type. Detailed records are deleted after 2 days;
 > only daily totals remain.
 > No data is shared with other parties. If your browser sends a Global Privacy
-> Control or Do Not Track signal, nothing is recorded.
+> Control or Do Not Track signal, we count only the page you viewed or the file
+> you downloaded: no code is made from your IP address and browser, and the
+> website you came from and your device and browser type are not kept.
 
 Adjust it to match your retention settings and consult your own legal advice.
 

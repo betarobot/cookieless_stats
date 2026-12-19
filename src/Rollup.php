@@ -136,7 +136,8 @@ class Rollup {
     $query = $this->database->select('cookieless_stats_hit', 'h');
     $query->addField('h', 'pkey');
     $query->addExpression('COUNT(*)', 'pageviews');
-    $query->addExpression('COUNT(DISTINCT h.visitor)', 'visitors');
+    // Reduced hits have an empty visitor: count their views, not a visitor.
+    $query->addExpression("COUNT(DISTINCT CASE WHEN h.visitor <> '' THEN h.visitor END)", 'visitors');
     $result = $query
       ->condition('h.day', $today)
       ->condition('h.type', 'node')

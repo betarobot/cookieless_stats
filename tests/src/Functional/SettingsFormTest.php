@@ -93,7 +93,7 @@ class SettingsFormTest extends BrowserTestBase {
       'excluded_roles[editor]' => TRUE,
       'excluded_roles[administrator]' => FALSE,
       'excluded_paths' => "/foo/*\n/bar",
-      'honor_gpc_dnt' => FALSE,
+      'privacy_signals' => 'exclude',
       'bot_patterns' => " Bot \n\n  crawl\n",
       'download_extensions' => ' .DMG, zip  pdf zip',
       'visit_timeout' => 45,
@@ -106,7 +106,7 @@ class SettingsFormTest extends BrowserTestBase {
     $config = $this->config('cookieless_stats.settings');
     $this->assertSame(['editor'], $config->get('excluded_roles'));
     $this->assertSame("/foo/*\n/bar", $config->get('excluded_paths'));
-    $this->assertFalse($config->get('honor_gpc_dnt'));
+    $this->assertSame('exclude', $config->get('privacy_signals'));
     $this->assertSame(['Bot', 'crawl'], $config->get('bot_patterns'));
     $this->assertSame(['dmg', 'zip', 'pdf'], $config->get('download_extensions'));
     $this->assertSame(45, $config->get('visit_timeout'));

@@ -313,6 +313,21 @@ function cookieless_stats_update_10006(): void {
 }
 
 /**
+ * Replaces the privacy signal checkbox with a three-way setting.
+ *
+ * Honoring the signals becomes reduce: the page view is counted without a
+ * visitor identifier. Not honoring them becomes ignore.
+ */
+function cookieless_stats_update_10007(): void {
+  $config = \Drupal::configFactory()->getEditable('cookieless_stats.settings');
+  if ($config->get('privacy_signals') === NULL) {
+    $honor = $config->get('honor_gpc_dnt');
+    $config->set('privacy_signals', $honor === FALSE ? 'ignore' : 'reduce');
+  }
+  $config->clear('honor_gpc_dnt')->save();
+}
+
+/**
  * Implements hook_requirements().
  *
  * Drupal 11.3 and later skip this and call

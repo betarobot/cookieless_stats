@@ -11,9 +11,14 @@ cookieless_stats.settings:
     excluded_paths:
       type: string
       label: 'Excluded paths, one per line'
-    honor_gpc_dnt:
-      type: boolean
-      label: 'Honor Global Privacy Control and Do Not Track'
+    privacy_signals:
+      type: string
+      label: 'Handling of Global Privacy Control and Do Not Track'
+      constraints:
+        Choice:
+          - ignore
+          - reduce
+          - exclude
     require_engagement:
       type: boolean
       label: 'Count a page view only after the visitor engages'

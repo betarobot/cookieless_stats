@@ -77,11 +77,11 @@ class RollupTest extends KernelTestBase {
   /**
    * Records one hit.
    */
-  protected function hit(int $ts, string $ip, string $ua, string $path, array $ctx, string $ref = ''): void {
+  protected function hit(int $ts, string $ip, string $ua, string $path, array $ctx, string $ref = '', array $server = []): void {
     $this->setNow($ts);
     $page = $this->container->get('cookieless_stats.page_context');
     $c = $page->encode($ctx);
-    $request = Request::create('http://example.com/_c/e', 'POST', [], [], [], [
+    $request = Request::create('http://example.com/_c/e', 'POST', [], [], [], $server + [
       'HTTP_USER_AGENT' => $ua,
       'REMOTE_ADDR' => $ip,
       'HTTP_ACCEPT_LANGUAGE' => 'en',
@@ -228,6 +228,64 @@ class RollupTest extends KernelTestBase {
       }
     }
     $this->assertSame($rows['total:'][2], $exits, 'Exit count equals visit count.');
+  }
+
+  /**
+   * Reduced hits add page views only.
+   */
+  public function testReducedHits(): void {
+    $this->seed();
+    $node = ['t' => 'node', 'k' => '12', 'b' => 'article', 'f' => 0];
+    $gpc = ['HTTP_SEC_GPC' => '1'];
+    $this->hit(self::T0 + 120, '203.0.113.9', self::MOBILE, '/a1', $node, 'https://duckduckgo.com/', $gpc);
+    $this->hit(self::T0 + 180, '203.0.113.9', self::MOBILE, '/a1', $node, '', $gpc);
+    $this->assertSame(3, $this->rows('cookieless_stats_visit'));
+    $rows = [];
+    foreach ($this->container->get('cookieless_stats.aggregator')->computeDay(self::DAY) as $row) {
+      $rows[$row['dim'] . ':' . $row['dkey']] = [
+        $row['pageviews'],
+        $row['visitors'],
+        $row['visits'],
+        $row['entries'],
+        $row['exits'],
+      ];
+    }
+    // Order: pageviews, visitors, visits, entries, exits.
+    $this->assertSame([7, 2, 3, 3, 3], $rows['total:']);
+    $this->assertSame([4, 2, 2, 0, 2], $rows['page:node:12']);
+    $this->assertSame([4, 2, 2, 0, 2], $rows['path:/a1']);
+    $this->assertSame([6, 0, 0, 0, 0], $rows['hour:14']);
+    $this->assertArrayNotHasKey('referrer:duckduckgo.com', $rows);
+    $this->assertSame(1, $rows['device:mobile'][2]);
+  }
+
+  /**
+   * Reduced hits and downloads add no visitor to node or download counts.
+   */
+  public function testReducedNodeAndDownloadVisitors(): void {
+    $node = ['t' => 'node', 'k' => '12', 'b' => 'article', 'f' => 0];
+    $this->hit(self::T0, '203.0.113.1', self::DESKTOP, '/a1', $node);
+    $this->hit(self::T0 + 60, '203.0.113.2', self::DESKTOP, '/a1', $node, '', ['HTTP_DNT' => '1']);
+    $this->container->get('cookieless_stats.rollup')->refreshNodeCounters();
+    $row = $this->container->get('database')->select('cookieless_stats_node', 'n')
+      ->fields('n')->condition('nid', 12)->execute()->fetchObject();
+    $this->assertSame(2, (int) $row->views_30d);
+    $this->assertSame(1, (int) $row->visitors_30d);
+
+    $this->container->get('cookieless_stats.tracker')->recordDownload(
+      Request::create('http://example.com/dl/x.dmg', 'GET', [], [], [], [
+        'HTTP_USER_AGENT' => self::DESKTOP,
+        'REMOTE_ADDR' => '203.0.113.2',
+        'HTTP_ACCEPT_LANGUAGE' => 'en',
+        'HTTP_SEC_GPC' => '1',
+      ]),
+      '/x.dmg',
+    );
+    $downloads = array_values(array_filter(
+      $this->container->get('cookieless_stats.aggregator')->computeDay(self::DAY),
+      fn(array $row) => $row['dim'] === 'download',
+    ));
+    $this->assertSame([1, 0], [$downloads[0]['pageviews'], $downloads[0]['visitors']]);
   }
 
   /**

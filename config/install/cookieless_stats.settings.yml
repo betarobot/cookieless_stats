@@ -1,7 +1,7 @@
 excluded_roles:
   - administrator
 excluded_paths: "/admin/*\n/user/*\n/batch*"
-honor_gpc_dnt: true
+privacy_signals: reduce
 require_engagement: false
 bot_patterns:
   - bot

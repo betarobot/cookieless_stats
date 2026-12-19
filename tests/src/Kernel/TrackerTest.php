@@ -237,20 +237,73 @@ class TrackerTest extends KernelTestBase {
   }
 
   /**
-   * Global Privacy Control and Do Not Track are honored when enabled.
+   * In reduce mode a privacy signal records a hit without a visitor.
    */
-  public function testGpcDnt(): void {
-    foreach (['HTTP_SEC_GPC' => '1', 'HTTP_DNT' => '1'] as $header => $value) {
+  public function testPrivacySignalReduce(): void {
+    $this->assertSame('reduce', $this->config('cookieless_stats.settings')->get('privacy_signals'));
+    $gpc = $this->request(['r' => 'https://www.google.com/']);
+    $gpc->headers->set('Sec-GPC', '1');
+    $dnt = $this->request();
+    $dnt->headers->set('DNT', '1');
+    // Reported by the beacon when the browser did not send a header.
+    $client = $this->request(['g' => 1]);
+    foreach ([$gpc, $dnt, $client] as $request) {
+      $this->assertTrue($this->record($request));
+    }
+    $hits = $this->container->get('database')->select('cookieless_stats_hit', 'h')->fields('h')->execute()->fetchAll();
+    $this->assertCount(3, $hits);
+    foreach ($hits as $hit) {
+      $this->assertSame('', $hit->visitor);
+      $this->assertSame(0, (int) $hit->vid);
+      $this->assertSame(0, (int) $hit->is_entry);
+      $this->assertSame('', $hit->referrer_host);
+      $this->assertSame('', $hit->device);
+      $this->assertSame('', $hit->browser);
+      $this->assertSame('/blog/post', $hit->path);
+      $this->assertSame('7', $hit->pkey);
+    }
+    $this->assertSame(0, $this->rows('cookieless_stats_visit'));
+    $this->assertSame(0, $this->rows('cookieless_stats_rejected'));
+    $total = $this->container->get('database')->select('cookieless_stats_node', 'n')
+      ->fields('n', ['total_views'])->condition('nid', 7)->execute()->fetchField();
+    $this->assertSame(3, (int) $total);
+  }
+
+  /**
+   * Reduced hits skip the per-visitor flood limit but not the per-IP one.
+   */
+  public function testPrivacySignalReduceFlood(): void {
+    $this->config('cookieless_stats.settings')->set('flood_limit', 1)->save();
+    for ($i = 0; $i < Tracker::IP_FLOOD_FACTOR; $i++) {
+      $this->assertTrue($this->record($this->request(['g' => 1])), "Reduced hit $i");
+    }
+    $this->assertFalse($this->record($this->request(['g' => 1])));
+  }
+
+  /**
+   * In exclude mode a privacy signal records nothing; ignore records all.
+   */
+  public function testPrivacySignalExcludeAndIgnore(): void {
+    $this->config('cookieless_stats.settings')->set('privacy_signals', 'exclude')->save();
+    foreach (['Sec-GPC', 'DNT'] as $header) {
       $request = $this->request();
-      $request->headers->set(substr($header, 5), $value);
+      $request->headers->set($header, '1');
       $this->assertFalse($this->record($request), $header);
     }
+    $this->assertFalse($this->record($this->request(['g' => 1])));
     $this->assertSame(0, $this->rows('cookieless_stats_hit'));
+    $rejected = $this->container->get('database')->select('cookieless_stats_rejected', 'r')
+      ->fields('r', ['count'])->condition('reason', 'privacy')->execute()->fetchField();
+    $this->assertSame(3, (int) $rejected);
 
-    $this->config('cookieless_stats.settings')->set('honor_gpc_dnt', FALSE)->save();
+    $this->config('cookieless_stats.settings')->set('privacy_signals', 'ignore')->save();
     $request = $this->request();
     $request->headers->set('DNT', '1');
     $this->assertTrue($this->record($request));
+    $visitor = $this->container->get('database')->select('cookieless_stats_hit', 'h')
+      ->fields('h', ['visitor'])->execute()->fetchField();
+    $this->assertSame(32, strlen($visitor));
+    $this->assertSame(1, $this->rows('cookieless_stats_visit'));
   }
 
   /**
@@ -413,12 +466,17 @@ class TrackerTest extends KernelTestBase {
     $this->assertSame(0, $this->rows('cookieless_stats_visit'));
 
     $this->assertFalse($tracker->recordDownload($this->routeRequest('Googlebot/2.1'), '/files/apps/x/app.dmg'));
+    // A privacy signal is counted without a visitor, outside the
+    // per-visitor flood limit.
     $gpc = $this->routeRequest();
     $gpc->headers->set('Sec-GPC', '1');
-    $this->assertFalse($tracker->recordDownload($gpc, '/files/apps/x/app.dmg'));
+    $this->assertTrue($tracker->recordDownload($gpc, '/files/apps/x/app.dmg'));
+    $this->assertSame('', $this->downloads()[1]->visitor);
     // The flood limit of 1 is used up by the first download.
     $this->assertFalse($tracker->recordDownload($this->routeRequest(), '/files/apps/x/app.dmg'));
-    $this->assertCount(1, $this->downloads());
+    $this->assertCount(2, $this->downloads());
+    $this->config('cookieless_stats.settings')->set('privacy_signals', 'exclude')->save();
+    $this->assertFalse($tracker->recordDownload($gpc, '/files/apps/x/app.dmg'));
   }
 
   /**
@@ -510,6 +568,7 @@ class TrackerTest extends KernelTestBase {
    * Rejections are counted per signed page and reason.
    */
   public function testRejectionsCountedPerPage(): void {
+    $this->config('cookieless_stats.settings')->set('privacy_signals', 'exclude')->save();
     $bot = 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)';
     $this->record($this->request([], $bot));
     $this->record($this->request([], $bot, NULL, '203.0.113.6'));
