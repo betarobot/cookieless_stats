@@ -116,7 +116,7 @@ class SettingsForm extends ConfigFormBase {
     $form['download_extensions'] = [
       '#type' => 'textfield',
       '#title' => $this->t('Download file extensions'),
-      '#description' => $this->t('Clicks on links to files with these extensions are counted as downloads, separated by spaces or commas, for example dmg zip pdf. Leave empty to count no downloads.'),
+      '#description' => $this->t('Clicks on links to files with these extensions are counted as downloads, separated by spaces or commas, for example pdf zip dmg. Leave empty to count no downloads.'),
       '#default_value' => implode(' ', $config->get('download_extensions') ?? []),
       '#maxlength' => 512,
     ];

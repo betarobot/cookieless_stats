@@ -10,11 +10,6 @@ use Drupal\Core\Database\Connection;
 class Aggregator {
 
   /**
-   * Page types that have a bundle dimension.
-   */
-  const BUNDLE_TYPES = ['node', 'term', 'view'];
-
-  /**
    * Most keys stored per day for the unbounded dimensions.
    *
    * The rest is summed into one row with the key (other), so forged paths or
@@ -66,7 +61,8 @@ class Aggregator {
       $this->add($groups, 'total', '', $hit, $exit);
       $this->add($groups, 'path', $hit->path, $hit, $exit);
       $this->add($groups, 'page', $hit->type . ':' . $hit->pkey, $hit, $exit);
-      if ($hit->bundle !== '' && in_array($hit->type, self::BUNDLE_TYPES, TRUE)) {
+      // Any page type with a bundle, including types other modules add.
+      if ($hit->bundle !== '') {
         $this->add($groups, 'bundle', $hit->type . ':' . $hit->bundle, $hit, $exit);
       }
       $groups['hour'][(string) $hit->hour]['pageviews'] = ($groups['hour'][(string) $hit->hour]['pageviews'] ?? 0) + 1;

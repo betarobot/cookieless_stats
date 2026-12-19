@@ -80,11 +80,11 @@ class EndpointRoutingTest extends KernelTestBase {
   public function testDownloadPathProcessor(): void {
     $processor = $this->container->get('cookieless_stats.download_path_processor');
     $cases = [
-      '/dl/apps/x/app.dmg' => ['/dl', 'apps/x/app.dmg'],
-      '/dl/APP.DMG' => ['/dl', 'APP.DMG'],
+      '/dl/apps/x/app.zip' => ['/dl', 'apps/x/app.zip'],
+      '/dl/APP.ZIP' => ['/dl', 'APP.ZIP'],
       '/dl/manual' => ['/dl/manual', NULL],
       '/dl/notes.txt' => ['/dl/notes.txt', NULL],
-      '/dlx/app.dmg' => ['/dlx/app.dmg', NULL],
+      '/dlx/app.zip' => ['/dlx/app.zip', NULL],
     ];
     foreach ($cases as $path => [$expected_path, $expected_file]) {
       $request = Request::create($path);

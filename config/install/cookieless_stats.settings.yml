@@ -62,17 +62,19 @@ flood_limit: 120
 flood_window: 600
 download_extensions:
   - 7z
-  - apk
-  - appimage
-  - deb
-  - dmg
-  - exe
+  - csv
+  - doc
+  - docx
+  - epub
   - gz
-  - iso
-  - msi
-  - pkg
+  - odp
+  - ods
+  - odt
+  - pdf
+  - ppt
+  - pptx
   - rar
-  - rpm
   - tgz
-  - xz
+  - xls
+  - xlsx
   - zip

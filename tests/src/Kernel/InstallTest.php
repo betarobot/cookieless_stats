@@ -55,7 +55,7 @@ class InstallTest extends KernelTestBase {
     $this->assertSame(2, $config->get('raw_retention_days'));
     $this->assertSame(['administrator'], $config->get('excluded_roles'));
     $this->assertNotEmpty($config->get('bot_patterns'));
-    $this->assertContains('dmg', $config->get('download_extensions'));
+    $this->assertContains('zip', $config->get('download_extensions'));
   }
 
   /**

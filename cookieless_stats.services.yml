@@ -7,7 +7,7 @@ services:
     arguments: ['@cookieless_stats.salt']
   cookieless_stats.page_context:
     class: Drupal\cookieless_stats\PageContext
-    arguments: ['@current_route_match', '@path.matcher', '@private_key']
+    arguments: ['@current_route_match', '@path.matcher', '@private_key', '@module_handler']
   cookieless_stats.page_attachments:
     class: Drupal\cookieless_stats\PageAttachments
     arguments: ['@cookieless_stats.page_context', '@config.factory', '@router.admin_context', '@current_user', '@path.matcher', '@path.current', '@?path_alias.manager', '@request_stack']
@@ -38,7 +38,7 @@ services:
     class: Drupal\cookieless_stats\ChartBuilder
   cookieless_stats.labels:
     class: Drupal\cookieless_stats\LabelResolver
-    arguments: ['@entity_type.manager', '@config.factory']
+    arguments: ['@entity_type.manager', '@config.factory', '@module_handler']
   cookieless_stats.route_subscriber:
     class: Drupal\cookieless_stats\Routing\RouteSubscriber
     arguments: ['@config.factory', '@state', '@cache_tags.invalidator', '@router.builder']
@@ -66,6 +66,8 @@ services:
   Drupal\cookieless_stats\Hook\CookielessStatsThemeHooks:
     autowire: true
   Drupal\cookieless_stats\Hook\CookielessStatsViewsHooks:
+    autowire: true
+  Drupal\cookieless_stats\Hook\CookielessStatsTokenHooks:
     autowire: true
   Drupal\cookieless_stats\Hook\CookielessStatsRequirements:
     autowire: true

@@ -374,11 +374,11 @@ class TrackerTest extends KernelTestBase {
    * A download beacon writes one download row and no hit or visit.
    */
   public function testDownload(): void {
-    $this->assertTrue($this->record($this->download('https://www.example.com/sites/default/files/apps/localhostly/Localhostly-1.2.dmg')));
+    $this->assertTrue($this->record($this->download('https://www.example.com/sites/default/files/apps/localhostly/Localhostly-1.2.zip')));
     $this->assertTrue($this->record($this->download('https://github.com/acme/tool/releases/download/v1/tool.zip')));
     $rows = $this->downloads();
     $this->assertCount(2, $rows);
-    $this->assertSame('/sites/default/files/apps/localhostly/localhostly-1.2.dmg', $rows[0]->file);
+    $this->assertSame('/sites/default/files/apps/localhostly/localhostly-1.2.zip', $rows[0]->file);
     $this->assertSame('github.com/acme/tool/releases/download/v1/tool.zip', $rows[1]->file);
     $this->assertSame(20260311, (int) $rows[0]->day);
     $this->assertSame(32, strlen($rows[0]->visitor));
@@ -390,11 +390,11 @@ class TrackerTest extends KernelTestBase {
    * Download beacons are dropped like hits, and for untracked files.
    */
   public function testDownloadRejected(): void {
-    $url = 'http://example.com/files/app.dmg';
+    $url = 'http://example.com/files/app.zip';
     // Untracked extension, no extension, not http(s), missing URL.
     $this->assertFalse($this->record($this->download('http://example.com/files/notes.txt')));
     $this->assertFalse($this->record($this->download('http://example.com/files/app')));
-    $this->assertFalse($this->record($this->download('ftp://example.com/app.dmg')));
+    $this->assertFalse($this->record($this->download('ftp://example.com/app.zip')));
     $this->assertFalse($this->record($this->request(['e' => 'd'])));
     // Same checks as a page hit.
     $this->assertFalse($this->record($this->download($url, ['s' => 'bad'])));
@@ -412,8 +412,8 @@ class TrackerTest extends KernelTestBase {
   public function testDownloadFlood(): void {
     $this->config('cookieless_stats.settings')->set('flood_limit', 2)->save();
     $this->assertTrue($this->record($this->request()));
-    $this->assertTrue($this->record($this->download('http://example.com/a.dmg')));
-    $this->assertFalse($this->record($this->download('http://example.com/a.dmg')));
+    $this->assertTrue($this->record($this->download('http://example.com/a.zip')));
+    $this->assertFalse($this->record($this->download('http://example.com/a.zip')));
   }
 
   /**
@@ -421,7 +421,7 @@ class TrackerTest extends KernelTestBase {
    */
   #[DataProvider('downloadKeyProvider')]
   public function testDownloadKey(string $url, string $expected): void {
-    $this->assertSame($expected, Tracker::downloadKey($url, 'www.example.com', ['dmg', 'zip']));
+    $this->assertSame($expected, Tracker::downloadKey($url, 'www.example.com', ['zip', 'zip']));
   }
 
   /**
@@ -429,13 +429,13 @@ class TrackerTest extends KernelTestBase {
    */
   public static function downloadKeyProvider(): array {
     return [
-      'own site' => ['https://example.com/files/App.DMG?v=2#x', '/files/app.dmg'],
+      'own site' => ['https://example.com/files/App.ZIP?v=2#x', '/files/app.zip'],
       'own site, www' => ['http://www.example.com/a%20b.zip', '/a b.zip'],
       'other host' => ['https://CDN.Example.org/x/app.zip', 'cdn.example.org/x/app.zip'],
       'untracked' => ['https://example.com/a.pdf', ''],
-      'extension only in query' => ['https://example.com/get?f=a.dmg', ''],
-      'no host' => ['/files/app.dmg', ''],
-      'javascript' => ['javascript:alert(1)//a.dmg', ''],
+      'extension only in query' => ['https://example.com/get?f=a.zip', ''],
+      'no host' => ['/files/app.zip', ''],
+      'javascript' => ['javascript:alert(1)//a.zip', ''],
     ];
   }
 
@@ -443,7 +443,7 @@ class TrackerTest extends KernelTestBase {
    * Builds a download route request.
    */
   protected function routeRequest(string $ua = self::UA): Request {
-    return Request::create('http://example.com/dl/apps/x/app.dmg', 'GET', [], [], [], [
+    return Request::create('http://example.com/dl/apps/x/app.zip', 'GET', [], [], [], [
       'HTTP_USER_AGENT' => $ua,
       'REMOTE_ADDR' => '203.0.113.5',
       'HTTP_ACCEPT_LANGUAGE' => 'en',
@@ -456,27 +456,27 @@ class TrackerTest extends KernelTestBase {
   public function testRecordDownload(): void {
     $this->config('cookieless_stats.settings')->set('flood_limit', 1)->save();
     $tracker = $this->container->get('cookieless_stats.tracker');
-    $this->assertTrue($tracker->recordDownload($this->routeRequest(), '/files/apps/x/app.dmg'));
+    $this->assertTrue($tracker->recordDownload($this->routeRequest(), '/files/apps/x/app.zip'));
     $rows = $this->downloads();
     $this->assertCount(1, $rows);
-    $this->assertSame('/files/apps/x/app.dmg', $rows[0]->file);
+    $this->assertSame('/files/apps/x/app.zip', $rows[0]->file);
     $this->assertSame(20260311, (int) $rows[0]->day);
     $this->assertSame(32, strlen($rows[0]->visitor));
     $this->assertSame(0, $this->rows('cookieless_stats_hit'));
     $this->assertSame(0, $this->rows('cookieless_stats_visit'));
 
-    $this->assertFalse($tracker->recordDownload($this->routeRequest('Googlebot/2.1'), '/files/apps/x/app.dmg'));
+    $this->assertFalse($tracker->recordDownload($this->routeRequest('Googlebot/2.1'), '/files/apps/x/app.zip'));
     // A privacy signal is counted without a visitor, outside the
     // per-visitor flood limit.
     $gpc = $this->routeRequest();
     $gpc->headers->set('Sec-GPC', '1');
-    $this->assertTrue($tracker->recordDownload($gpc, '/files/apps/x/app.dmg'));
+    $this->assertTrue($tracker->recordDownload($gpc, '/files/apps/x/app.zip'));
     $this->assertSame('', $this->downloads()[1]->visitor);
     // The flood limit of 1 is used up by the first download.
-    $this->assertFalse($tracker->recordDownload($this->routeRequest(), '/files/apps/x/app.dmg'));
+    $this->assertFalse($tracker->recordDownload($this->routeRequest(), '/files/apps/x/app.zip'));
     $this->assertCount(2, $this->downloads());
     $this->config('cookieless_stats.settings')->set('privacy_signals', 'exclude')->save();
-    $this->assertFalse($tracker->recordDownload($gpc, '/files/apps/x/app.dmg'));
+    $this->assertFalse($tracker->recordDownload($gpc, '/files/apps/x/app.zip'));
   }
 
   /**
@@ -543,11 +543,11 @@ class TrackerTest extends KernelTestBase {
     $tracker = $this->container->get('cookieless_stats.tracker');
     $request = $this->routeRequest();
     $request->headers->set('Sec-Fetch-Site', 'cross-site');
-    $this->assertTrue($tracker->recordDownload($request, '/files/apps/x/app.dmg'));
+    $this->assertTrue($tracker->recordDownload($request, '/files/apps/x/app.zip'));
     $this->assertCount(1, $this->downloads());
     $request = $this->routeRequest();
     $request->headers->remove('Accept-Language');
-    $this->assertFalse($tracker->recordDownload($request, '/files/apps/x/app.dmg'));
+    $this->assertFalse($tracker->recordDownload($request, '/files/apps/x/app.zip'));
     $this->assertCount(1, $this->downloads());
   }
 
@@ -615,7 +615,7 @@ class TrackerTest extends KernelTestBase {
    * Rejections on the download route have no page.
    */
   public function testDownloadRouteRejectionUnattributed(): void {
-    $this->assertFalse($this->container->get('cookieless_stats.tracker')->recordDownload($this->routeRequest('Googlebot/2.1'), '/files/apps/x/app.dmg'));
+    $this->assertFalse($this->container->get('cookieless_stats.tracker')->recordDownload($this->routeRequest('Googlebot/2.1'), '/files/apps/x/app.zip'));
     $this->assertSame(['/ua' => 1], $this->rejected());
   }
 

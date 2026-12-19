@@ -34,7 +34,7 @@ class PageContextTest extends KernelTestBase {
    * {@inheritdoc}
    */
   protected static $modules = [
-    'cookieless_stats', 'node', 'taxonomy', 'user', 'system', 'field', 'text', 'filter', 'path_alias',
+    'cookieless_stats', 'cookieless_stats_test', 'node', 'taxonomy', 'user', 'system', 'field', 'text', 'filter', 'path_alias',
   ];
 
   /**
@@ -59,7 +59,7 @@ class PageContextTest extends KernelTestBase {
     $matcher->method('isFrontPage')->willReturn($front);
     $path = '/' . $name . implode('', array_map(fn($key) => '/{' . $key . '}', array_keys($params)));
     $route_match = new RouteMatch($name, new Route($path, $defaults, [], $options), $params);
-    return new PageContext($route_match, $matcher, $this->container->get('private_key'));
+    return new PageContext($route_match, $matcher, $this->container->get('private_key'), $this->container->get('module_handler'));
   }
 
   /**
@@ -103,21 +103,39 @@ class PageContextTest extends KernelTestBase {
   }
 
   /**
-   * Tests that view arguments are part of the page key.
+   * Tests that a view page with arguments keeps the plain view key.
    */
-  public function testViewArguments(): void {
+  public function testViewArgumentsIgnored(): void {
     $defaults = ['view_id' => 'related', 'display_id' => 'page_1'];
-    $options = ['_view_argument_map' => ['arg_0' => 'arg_0', 'arg_1' => 'arg_1']];
-    $ctx = $this->context('view.related.page_1', $defaults, ['arg_0' => '7', 'arg_1' => 'news'], FALSE, $options)->build();
-    $this->assertSame(['t' => 'view', 'k' => 'related:page_1:7/news', 'b' => 'related', 'f' => 0], $ctx);
+    $options = ['_view_argument_map' => ['arg_0' => 'arg_0']];
+    $ctx = $this->context('view.related.page_1', $defaults, ['arg_0' => '7'], FALSE, $options)->build();
+    $this->assertSame(['t' => 'view', 'k' => 'related:page_1', 'b' => 'related', 'f' => 0], $ctx);
+  }
 
-    // An omitted optional argument is left out.
-    $ctx = $this->context('view.related.page_1', $defaults, ['arg_0' => '7', 'arg_1' => NULL], FALSE, $options)->build();
-    $this->assertSame('related:page_1:7', $ctx['k']);
+  /**
+   * Tests that other modules may alter the context within the limits.
+   */
+  public function testAlter(): void {
+    $state = $this->container->get('state');
+    $state->set('cookieless_stats_test.context', ['t' => 'forum', 'k' => '12', 'b' => 'forums']);
+    $page = $this->context('forum.page', [], [], TRUE);
+    $ctx = $page->build();
+    $this->assertSame(['t' => 'forum', 'k' => '12', 'b' => 'forums', 'f' => 1], $ctx);
+    // A custom type passes the endpoint's checks.
+    $this->assertSame($ctx, $page->decode($page->encode($ctx)));
 
-    // A key too long to be accepted by the endpoint drops the arguments.
-    $ctx = $this->context('view.related.page_1', $defaults, ['arg_0' => str_repeat('a', 200)], FALSE, $options)->build();
-    $this->assertSame('related:page_1', $ctx['k']);
+    // A context the endpoint would refuse is ignored.
+    $invalid = [
+      ['t' => 'Bad-Type'],
+      ['t' => str_repeat('a', 17)],
+      ['k' => str_repeat('a', 129)],
+      ['b' => str_repeat('a', 65)],
+      ['k' => 12],
+    ];
+    foreach ($invalid as $override) {
+      $state->set('cookieless_stats_test.context', $override);
+      $this->assertSame(['t' => 'route', 'k' => 'forum.page', 'b' => '', 'f' => 0], $this->context('forum.page')->build(), json_encode($override));
+    }
   }
 
   /**
@@ -166,7 +184,7 @@ class PageContextTest extends KernelTestBase {
     $this->assertSame('/_c/e', $settings['endpoint']);
     $this->assertSame('/dl/', $settings['dlr']);
     $this->assertSame('reduce', $settings['ps']);
-    $this->assertContains('dmg', $settings['dl']);
+    $this->assertContains('zip', $settings['dl']);
     $this->assertTrue($this->container->get('cookieless_stats.page_context')->verify($settings['ctx'], $settings['sig']));
     foreach (['route', 'user.roles', 'url.path'] as $context) {
       $this->assertContains($context, $attachments['#cache']['contexts']);

@@ -1,0 +1,7 @@
+name: 'Cookieless Stats test'
+type: module
+description: 'Implements the Cookieless Stats alter hooks for tests.'
+package: Testing
+hidden: true
+dependencies:
+  - cookieless_stats:cookieless_stats

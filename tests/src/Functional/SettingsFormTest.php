@@ -56,7 +56,8 @@ class SettingsFormTest extends BrowserTestBase {
     $this->drupalGet(self::SETTINGS);
     $this->submitForm(['download_extensions' => 'dmg tar.gz'], 'Save configuration');
     $this->assertSession()->pageTextContains('"tar.gz" is not a file extension.');
-    $this->assertContains('dmg', $this->config('cookieless_stats.settings')->get('download_extensions'));
+    $this->assertContains('zip', $this->config('cookieless_stats.settings')->get('download_extensions'));
+    $this->assertNotContains('dmg', $this->config('cookieless_stats.settings')->get('download_extensions'));
   }
 
   /**

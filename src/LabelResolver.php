@@ -3,14 +3,17 @@
 namespace Drupal\cookieless_stats;
 
 use Drupal\Core\Config\ConfigFactoryInterface;
-use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
+use Drupal\Core\Extension\ModuleHandlerInterface;
 use Drupal\Core\StringTranslation\StringTranslationTrait;
 
 /**
  * Turns aggregate dimension keys into plain-text labels and links.
  *
- * Entities are loaded in bulk, once per type, for a whole list of rows.
+ * Entities are loaded in bulk, once per type, for a whole list of rows. Keys
+ * core does not know, such as page types added by another module, are shown
+ * as stored unless a hook_cookieless_stats_labels_alter() implementation
+ * names them.
  */
 class LabelResolver {
 
@@ -22,6 +25,7 @@ class LabelResolver {
   public function __construct(
     protected EntityTypeManagerInterface $entityTypeManager,
     protected ConfigFactoryInterface $configFactory,
+    protected ModuleHandlerInterface $moduleHandler,
   ) {}
 
   /**
@@ -69,7 +73,7 @@ class LabelResolver {
       foreach ($dkeys as $dkey) {
         $out[$dkey] = ['label' => $dkey, 'url' => NULL];
       }
-      return $out;
+      return $this->alter($out, $dim);
     }
 
     // Group the ids of each kind so every kind is loaded with one query.
@@ -78,7 +82,7 @@ class LabelResolver {
     foreach ($dkeys as $dkey) {
       [$type, $key] = explode(':', $dkey, 2) + [1 => ''];
       $parsed[$dkey] = [$type, $key];
-      if ($dim === 'bundle') {
+      if ($dim === 'bundle' && in_array($type, ['node', 'term', 'view'], TRUE)) {
         $ids[$type === 'view' ? 'view' : $type . '_bundle'][] = $key;
       }
       elseif ($type === 'view') {
@@ -104,13 +108,30 @@ class LabelResolver {
       }
     }
 
-    $front = $this->frontKey();
     foreach ($parsed as $dkey => [$type, $key]) {
       $out[$dkey] = $dim === 'bundle'
         ? $this->bundleLabel($type, $key, $entities)
         : $this->pageLabel($type, $key, $entities);
-      if ($dim === 'page' && $dkey === $front) {
-        $out[$dkey]['label'] .= ' ' . $this->t('(front)');
+    }
+    $out = $this->alter($out, $dim);
+
+    $front = $this->frontKey();
+    if ($dim === 'page' && $front !== NULL && isset($out[$front])) {
+      $out[$front]['label'] .= ' ' . $this->t('(front)');
+    }
+    return $out;
+  }
+
+  /**
+   * Lets other modules name keys, keeping every key and its label a string.
+   */
+  protected function alter(array $out, string $dim): array {
+    $altered = $out;
+    $this->moduleHandler->alter('cookieless_stats_labels', $altered, $dim);
+    foreach ($out as $dkey => $default) {
+      $label = $altered[$dkey]['label'] ?? NULL;
+      if (is_scalar($label) || $label instanceof \Stringable) {
+        $out[$dkey] = ['label' => (string) $label, 'url' => $altered[$dkey]['url'] ?? NULL];
       }
     }
     return $out;
@@ -138,70 +159,25 @@ class LabelResolver {
         $display = $view->get('display')[$display_id]['display_title'] ?? $display_id;
         $label = $view->label() . ': ' . $display;
         if ($args !== '') {
-          $label .= ': ' . implode(', ', $this->argumentLabels($view, $display_id, explode('/', $args)));
+          $label .= ': ' . implode(', ', explode('/', $args));
         }
         return ['label' => $label, 'url' => NULL];
 
-      default:
+      case 'route':
         return ['label' => $key, 'url' => NULL];
-    }
-  }
 
-  /**
-   * Names the arguments of a view page that refer to content or terms.
-   *
-   * @param \Drupal\Core\Entity\EntityInterface $view
-   *   The view.
-   * @param string $display_id
-   *   The display.
-   * @param string[] $args
-   *   The argument values, in order.
-   *
-   * @return string[]
-   *   The entity label of each argument, or the value itself when it is not
-   *   the id of an existing node or term.
-   */
-  protected function argumentLabels(EntityInterface $view, string $display_id, array $args): array {
-    $displays = $view->get('display');
-    // A display without its own arguments uses those of the default display.
-    $handlers = array_values($displays[$display_id]['display_options']['arguments']
-      ?? $displays['default']['display_options']['arguments']
-      ?? []);
-    foreach ($args as $position => $arg) {
-      $entity_type = $this->argumentEntityType($handlers[$position] ?? []);
-      if ($entity_type && ctype_digit($arg) && $this->entityTypeManager->hasDefinition($entity_type)) {
-        $entity = $this->entityTypeManager->getStorage($entity_type)->load($arg);
-        $args[$position] = $entity ? (string) $entity->label() : $arg;
-      }
+      default:
+        return ['label' => "$type:$key", 'url' => NULL];
     }
-    return $args;
-  }
-
-  /**
-   * Returns the entity type whose ids a view argument takes, if known.
-   */
-  protected function argumentEntityType(array $handler): ?string {
-    $field = (string) ($handler['field'] ?? '');
-    if ($field === 'nid') {
-      return 'node';
-    }
-    if ($field === 'tid' || str_starts_with($field, 'term_node_tid')) {
-      return 'taxonomy_term';
-    }
-    // An entity reference field, such as node__field_tags.field_tags_target_id.
-    $table = explode('__', (string) ($handler['table'] ?? ''), 2);
-    if (count($table) === 2 && str_ends_with($field, '_target_id') && $this->entityTypeManager->hasDefinition('field_storage_config')) {
-      $storage = $this->entityTypeManager->getStorage('field_storage_config')->load($table[0] . '.' . $table[1]);
-      $target = $storage?->getSetting('target_type');
-      return in_array($target, ['node', 'taxonomy_term'], TRUE) ? $target : NULL;
-    }
-    return NULL;
   }
 
   /**
    * Resolves a bundle key such as node:article, term:tags or view:blog.
    */
   protected function bundleLabel(string $type, string $key, array $entities): array {
+    if (!in_array($type, ['node', 'term', 'view'], TRUE)) {
+      return ['label' => "$type:$key", 'url' => NULL];
+    }
     $kind = $type === 'view' ? 'view' : $type . '_bundle';
     $entity = $entities[$kind][$key] ?? NULL;
     if (!$entity) {

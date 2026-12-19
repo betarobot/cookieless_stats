@@ -10,6 +10,7 @@
 - What is stored
 - Suggested privacy-policy wording
 - Views usage
+- Extending
 - Known limitations
 - Uninstall
 
@@ -23,13 +24,14 @@ third-party libraries, no CDN and no build step.
 It provides:
 
 - Pageviews, approximate daily unique visitors and approximate visits.
-- Page-kind awareness: nodes (with bundle), Views pages (view, display and
-  arguments), taxonomy terms (also when a view such as core's "Taxonomy term"
-  serves them) and other routes.
+- Page-kind awareness: nodes (with bundle), Views pages (view and display),
+  taxonomy terms (also when a view such as core's "Taxonomy term" serves
+  them) and other routes. Other page kinds, such as view arguments, can be
+  added by a custom module; see "Extending" below.
 - Landing and exit pages, referrer hosts, device and browser classes, and a
   weekday by hour heatmap.
 - Download counts: clicks on links to tracked file types (for example
-  `.dmg` or `.zip`), per file, on this site or elsewhere.
+  `.pdf` or `.zip`), per file, on this site or elsewhere.
 - Bot filtering: crawlers, scripts and headless browsers are not counted.
   The dashboard shows how many requests were filtered per page next to the
   human pageviews, and the status report sums them by reason for the last 7
@@ -80,8 +82,8 @@ Settings are at `/admin/config/system/cookieless-stats`
   defaults cover search crawlers, AI fetchers, link previewers, uptime
   monitors and common HTTP libraries. Module updates append new default
   tokens a site does not have yet and keep the site's own edits.
-- Download file extensions (default: `7z apk appimage deb dmg exe gz iso msi
-  pkg rar rpm tgz xz zip`). Clicks on links to these files are counted as
+- Download file extensions (default: `7z csv doc docx epub gz odp ods odt pdf
+  ppt pptx rar tgz xls xlsx zip`). Clicks on links to these files are counted as
   downloads. Empty turns download counting off.
 - Visit timeout in minutes (default: 30).
 - Raw retention in days (default: 2, minimum 1).
@@ -138,7 +140,7 @@ limits will be wrong.
    and writes one download row.
 6. Downloads can also be counted on the server, without the script: link to
    `/dl/<path below the public files directory>`, for example
-   `/dl/apps/tool/tool.dmg` for `public://apps/tool/tool.dmg`. The module
+   `/dl/reports/2026.pdf` for `public://reports/2026.pdf`. The module
    records the download and redirects to the file; a HEAD request is
    redirected without counting. Only existing files with a tracked extension
    are served, other paths under `/dl/` are left to the rest of the site. The
@@ -189,12 +191,11 @@ Raw hits, table `cookieless_stats_hit` (kept for the raw retention period):
 - `visitor`: 32-character hash described above, valid for one day only.
 - `vid`: id of the visit the hit belongs to.
 - `path`: normalised path, without query string, at most 255 characters.
-- `type`, `pkey`, `bundle`: page kind (`node`, `view`, `term`, `route`), its
-  key (for example a node id, `view:display` or, for a view page with
-  arguments, `view:display:first/second`) and its bundle or vocabulary. A view
-  key that would exceed 128 bytes is stored without its arguments. Rows
-  recorded before arguments and view-served terms were told apart stay under
-  the plain `view:display` key.
+- `type`, `pkey`, `bundle`: page kind (`node`, `view`, `term`, `route`, or
+  one a custom module adds), its key (for example a node id or
+  `view:display`) and its bundle or vocabulary. Keys a custom module stores,
+  such as `view:display:first/second` for view arguments, are kept as they
+  are; without the module they are labelled with their raw values.
 - `front`: whether the page is the front page.
 - `referrer_host`: host of an external referrer, empty if none.
 - `device`: `mobile`, `tablet` or `desktop`.
@@ -288,6 +289,38 @@ descending. `total_views` and `last_viewed` are updated on each hit; the
 There is also a "View count" extra field for node displays, hidden by default;
 enable it under Manage display. The Statistics module's API and field names are
 not emulated.
+
+Node tokens replace the Statistics module's `[node:total-count]` and
+`[node:last-view]`:
+
+- `[node:cookieless-views]`: total views.
+- `[node:cookieless-views-7d]`, `[node:cookieless-views-30d]`,
+  `[node:cookieless-visitors-30d]`: recomputed on cron.
+- `[node:cookieless-last-viewed]`: a date token, so
+  `[node:cookieless-last-viewed:short]` or `:custom:Y-m-d` work too. Empty for
+  a node never viewed.
+
+Tokens work wherever tokens are replaced, such as Pathauto, Metatag or a
+Views rewrite. In a Twig template, use the extra field
+(`{{ content.cookieless_stats_views }}`) or, with Twig Tweak,
+`{{ drupal_token('node:cookieless-views', {node: node}) }}`. Rendered counts
+are cached with the node and refreshed when cron recomputes them.
+
+## Extending
+
+Core handles nodes, taxonomy terms, Views pages and other routes. Handling
+for one site, such as view arguments or a custom route counted per item, goes
+in a small custom module so that it survives updates of this module. Two
+alter hooks, documented in `cookieless_stats.api.php`, are the whole API:
+
+- `hook_cookieless_stats_page_context_alter(array &$context, $route_match)`
+  changes the type, key and bundle recorded for the page being rendered.
+  Types are lowercase letters, digits and underscores, at most 16
+  characters; keys at most 128 bytes. A context outside these limits is
+  ignored.
+- `hook_cookieless_stats_labels_alter(array &$labels, string $dim)` names
+  keys on the dashboard and links them. It is called once per list, so
+  entities can be loaded in bulk.
 
 ## Known limitations
 

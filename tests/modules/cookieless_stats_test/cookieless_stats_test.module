@@ -1,0 +1,29 @@
+<?php
+
+/**
+ * @file
+ * Implements the Cookieless Stats hooks from values set in state.
+ */
+
+use Drupal\Core\Routing\RouteMatchInterface;
+
+/**
+ * Implements hook_cookieless_stats_page_context_alter().
+ */
+function cookieless_stats_test_cookieless_stats_page_context_alter(array &$context, RouteMatchInterface $route_match) {
+  $override = \Drupal::state()->get('cookieless_stats_test.context');
+  if (is_array($override)) {
+    $context = $override + $context;
+  }
+}
+
+/**
+ * Implements hook_cookieless_stats_labels_alter().
+ */
+function cookieless_stats_test_cookieless_stats_labels_alter(array &$labels, string $dim) {
+  foreach (\Drupal::state()->get('cookieless_stats_test.labels', []) as $dkey => $label) {
+    if (isset($labels[$dkey])) {
+      $labels[$dkey]['label'] = $label;
+    }
+  }
+}

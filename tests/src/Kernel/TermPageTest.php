@@ -53,7 +53,7 @@ class TermPageTest extends KernelTestBase {
     $request->attributes->add($this->container->get('router.no_access_checks')->matchRequest($request));
     $route_match = RouteMatch::createFromRequest($request);
     $this->assertSame('taxonomy_term', $route_match->getRouteObject()->getDefault('view_id'));
-    $page = new PageContext($route_match, $this->container->get('path.matcher'), $this->container->get('private_key'));
+    $page = new PageContext($route_match, $this->container->get('path.matcher'), $this->container->get('private_key'), $this->container->get('module_handler'));
     $ctx = $page->build();
     $this->assertSame(['t' => 'term', 'k' => (string) $id, 'b' => 'tags'], array_slice($ctx, 0, 3));
 

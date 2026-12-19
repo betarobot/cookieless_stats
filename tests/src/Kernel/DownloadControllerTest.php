@@ -31,7 +31,7 @@ class DownloadControllerTest extends KernelTestBase {
     $this->installConfig(['cookieless_stats', 'system']);
     $directory = 'public://apps/test';
     $this->container->get('file_system')->prepareDirectory($directory, FileSystemInterface::CREATE_DIRECTORY);
-    file_put_contents("$directory/app.dmg", 'x');
+    file_put_contents("$directory/app.zip", 'x');
   }
 
   /**
@@ -48,7 +48,7 @@ class DownloadControllerTest extends KernelTestBase {
   public function testRecordingFailureStillRedirects(): void {
     $tracker = $this->createMock(Tracker::class);
     $tracker->expects($this->once())->method('recordDownload')->willThrowException(new \RuntimeException('db down'));
-    $response = $this->controller($tracker)->download(Request::create('/dl', 'GET', ['file' => 'apps/test/app.dmg']));
+    $response = $this->controller($tracker)->download(Request::create('/dl', 'GET', ['file' => 'apps/test/app.zip']));
     $this->assertSame(302, $response->getStatusCode());
     $this->assertSame('db down', $this->container->get('state')->get('cookieless_stats.last_error')['message']);
   }
@@ -59,7 +59,7 @@ class DownloadControllerTest extends KernelTestBase {
   public function testHeadNotRecorded(): void {
     $tracker = $this->createMock(Tracker::class);
     $tracker->expects($this->never())->method('recordDownload');
-    $response = $this->controller($tracker)->download(Request::create('/dl', 'HEAD', ['file' => 'apps/test/app.dmg']));
+    $response = $this->controller($tracker)->download(Request::create('/dl', 'HEAD', ['file' => 'apps/test/app.zip']));
     $this->assertSame(302, $response->getStatusCode());
   }
 
@@ -73,14 +73,14 @@ class DownloadControllerTest extends KernelTestBase {
     $controller = $this->controller($tracker);
     foreach ([
       'apps/../../index.php',
-      'apps/test/../test/app.dmg',
-      './apps/test/app.dmg',
-      "apps/test/app.dmg\0.txt",
-      'apps\\test\\app.dmg',
-      '/apps/test/app.dmg',
-      'apps//test/app.dmg',
+      'apps/test/../test/app.zip',
+      './apps/test/app.zip',
+      "apps/test/app.zip\0.txt",
+      'apps\\test\\app.zip',
+      '/apps/test/app.zip',
+      'apps//test/app.zip',
       'apps/test/readme.txt',
-      'apps/test/missing.dmg',
+      'apps/test/missing.zip',
       '',
     ] as $file) {
       try {
@@ -92,7 +92,7 @@ class DownloadControllerTest extends KernelTestBase {
       }
     }
     try {
-      $controller->download(Request::create('/dl', 'GET', ['file' => ['apps/test/app.dmg']]));
+      $controller->download(Request::create('/dl', 'GET', ['file' => ['apps/test/app.zip']]));
       $this->fail('Not rejected: array');
     }
     catch (NotFoundHttpException) {

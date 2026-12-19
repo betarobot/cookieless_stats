@@ -273,13 +273,13 @@ class RollupTest extends KernelTestBase {
     $this->assertSame(1, (int) $row->visitors_30d);
 
     $this->container->get('cookieless_stats.tracker')->recordDownload(
-      Request::create('http://example.com/dl/x.dmg', 'GET', [], [], [], [
+      Request::create('http://example.com/dl/x.zip', 'GET', [], [], [], [
         'HTTP_USER_AGENT' => self::DESKTOP,
         'REMOTE_ADDR' => '203.0.113.2',
         'HTTP_ACCEPT_LANGUAGE' => 'en',
         'HTTP_SEC_GPC' => '1',
       ]),
-      '/x.dmg',
+      '/x.zip',
     );
     $downloads = array_values(array_filter(
       $this->container->get('cookieless_stats.aggregator')->computeDay(self::DAY),
@@ -454,14 +454,14 @@ class RollupTest extends KernelTestBase {
    */
   public function testDownloadDimension(): void {
     $this->seed();
-    $this->download(self::T0 + 100, '203.0.113.1', 'http://example.com/app.dmg');
-    $this->download(self::T0 + 200, '203.0.113.1', 'http://example.com/app.dmg');
-    $this->download(self::T0 + 300, '203.0.113.2', 'http://example.com/app.dmg');
+    $this->download(self::T0 + 100, '203.0.113.1', 'http://example.com/app.zip');
+    $this->download(self::T0 + 200, '203.0.113.1', 'http://example.com/app.zip');
+    $this->download(self::T0 + 300, '203.0.113.2', 'http://example.com/app.zip');
     $this->download(self::T0 + 400, '203.0.113.2', 'https://cdn.example.org/app.zip');
     $this->tomorrow();
     $this->container->get('cookieless_stats.rollup')->run();
     $rows = $this->daily();
-    $this->assertSame([3, 2, 0, 0, 0], $rows['download:/app.dmg']);
+    $this->assertSame([3, 2, 0, 0, 0], $rows['download:/app.zip']);
     $this->assertSame([1, 1, 0, 0, 0], $rows['download:cdn.example.org/app.zip']);
     $this->assertSame([5, 2, 3, 3, 3], $rows['total:']);
   }
@@ -471,7 +471,7 @@ class RollupTest extends KernelTestBase {
    */
   public function testDownloadOnlyDay(): void {
     $this->config('cookieless_stats.settings')->set('raw_retention_days', 1)->save();
-    $this->download(self::T0, '203.0.113.1', 'http://example.com/app.dmg');
+    $this->download(self::T0, '203.0.113.1', 'http://example.com/app.zip');
     $rollup = $this->container->get('cookieless_stats.rollup');
     $this->tomorrow();
     $this->assertSame([self::DAY], $rollup->pendingDays());
@@ -479,7 +479,7 @@ class RollupTest extends KernelTestBase {
     $this->assertSame([], $rollup->pendingDays());
     $rows = $this->daily();
     $this->assertSame([0, 0, 0, 0, 0], $rows['total:']);
-    $this->assertSame([1, 1, 0, 0, 0], $rows['download:/app.dmg']);
+    $this->assertSame([1, 1, 0, 0, 0], $rows['download:/app.zip']);
     $rollup->prune();
     $this->assertSame(0, $this->rows('cookieless_stats_download'));
   }

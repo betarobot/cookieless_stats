@@ -137,7 +137,7 @@ class DashboardTest extends BrowserTestBase {
         'CONTENT_TYPE' => 'application/json',
       ], json_encode([
         'e' => 'd',
-        'd' => 'http://example.com/files/App.dmg',
+        'd' => 'http://example.com/files/App.zip',
         'p' => '/',
         'c' => $encoded,
         's' => $page->sign($encoded),
@@ -147,7 +147,7 @@ class DashboardTest extends BrowserTestBase {
     $this->drupalLogin($this->drupalCreateUser(['view cookieless stats']));
     $this->drupalGet('/admin/reports/cookieless-stats');
     $this->assertSession()->pageTextContains('Downloads');
-    $row = $this->assertSession()->elementExists('xpath', '//table[.//th[text()="File"]]//tr[td[1][text()="/files/app.dmg"]]');
+    $row = $this->assertSession()->elementExists('xpath', '//table[.//th[text()="File"]]//tr[td[1][text()="/files/app.zip"]]');
     $cells = $row->findAll('css', 'td');
     $this->assertSame('3', trim($cells[1]->getText()));
     $this->assertSame('2', trim($cells[2]->getText()));

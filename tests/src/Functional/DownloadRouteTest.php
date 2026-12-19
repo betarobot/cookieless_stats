@@ -37,7 +37,7 @@ class DownloadRouteTest extends BrowserTestBase {
     parent::setUp();
     $directory = 'public://apps/test';
     \Drupal::service('file_system')->prepareDirectory($directory, FileSystemInterface::CREATE_DIRECTORY);
-    foreach (['app.dmg', 'Local App 1.2.dmg', 'APP2.DMG', 'readme.txt'] as $name) {
+    foreach (['app.zip', 'Local App 1.2.zip', 'APP2.ZIP', 'readme.txt'] as $name) {
       file_put_contents("$directory/$name", 'x');
     }
   }
@@ -71,20 +71,20 @@ class DownloadRouteTest extends BrowserTestBase {
    * A tracked file redirects to the public file and records one download.
    */
   public function testRedirectAndRecord(): void {
-    $response = $this->fetch('/dl/apps/test/app.dmg');
+    $response = $this->fetch('/dl/apps/test/app.zip');
     $this->assertSame(302, $response->getStatusCode());
-    $this->assertStringEndsWith('/apps/test/app.dmg', $response->getHeaderLine('Location'));
+    $this->assertStringEndsWith('/apps/test/app.zip', $response->getHeaderLine('Location'));
     $this->assertStringNotContainsString('public', $response->getHeaderLine('Cache-Control'));
     $this->assertStringContainsString('no-', $response->getHeaderLine('Cache-Control'));
-    $this->assertSame([$this->key('apps/test/app.dmg')], $this->files());
+    $this->assertSame([$this->key('apps/test/app.zip')], $this->files());
   }
 
   /**
    * The page cache never serves the redirect without recording.
    */
   public function testRepeatRequestsRecordedDespitePageCache(): void {
-    $this->assertSame(302, $this->fetch('/dl/apps/test/app.dmg')->getStatusCode());
-    $this->assertSame(302, $this->fetch('/dl/apps/test/app.dmg')->getStatusCode());
+    $this->assertSame(302, $this->fetch('/dl/apps/test/app.zip')->getStatusCode());
+    $this->assertSame(302, $this->fetch('/dl/apps/test/app.zip')->getStatusCode());
     $this->assertCount(2, $this->files());
   }
 
@@ -92,11 +92,11 @@ class DownloadRouteTest extends BrowserTestBase {
    * Encoded names and uppercase extensions work.
    */
   public function testEncodedNameAndUppercaseExtension(): void {
-    $response = $this->fetch('/dl/apps/test/Local App 1.2.dmg');
+    $response = $this->fetch('/dl/apps/test/Local App 1.2.zip');
     $this->assertSame(302, $response->getStatusCode());
-    $this->assertStringEndsWith('/apps/test/Local%20App%201.2.dmg', $response->getHeaderLine('Location'));
-    $this->assertSame(302, $this->fetch('/dl/apps/test/APP2.DMG')->getStatusCode());
-    $this->assertSame([$this->key('apps/test/Local App 1.2.dmg'), $this->key('apps/test/APP2.DMG')], $this->files());
+    $this->assertStringEndsWith('/apps/test/Local%20App%201.2.zip', $response->getHeaderLine('Location'));
+    $this->assertSame(302, $this->fetch('/dl/apps/test/APP2.ZIP')->getStatusCode());
+    $this->assertSame([$this->key('apps/test/Local App 1.2.zip'), $this->key('apps/test/APP2.ZIP')], $this->files());
   }
 
   /**
@@ -107,7 +107,7 @@ class DownloadRouteTest extends BrowserTestBase {
    */
   public function testRejected(): void {
     foreach ([
-      '/dl/apps/test/missing.dmg',
+      '/dl/apps/test/missing.zip',
       '/dl/apps/test/readme.txt',
       '/dl/',
     ] as $path) {
@@ -127,9 +127,9 @@ class DownloadRouteTest extends BrowserTestBase {
     }
     \Drupal::service('module_installer')->install(['redirect']);
     $this->rebuildContainer();
-    $response = $this->fetch('/dl/apps/test/app.dmg');
+    $response = $this->fetch('/dl/apps/test/app.zip');
     $this->assertSame(302, $response->getStatusCode());
-    $this->assertStringEndsWith('/apps/test/app.dmg', $response->getHeaderLine('Location'));
+    $this->assertStringEndsWith('/apps/test/app.zip', $response->getHeaderLine('Location'));
     $this->assertCount(1, $this->files());
   }
 
@@ -142,7 +142,7 @@ class DownloadRouteTest extends BrowserTestBase {
     $account->addRole('administrator');
     $account->save();
     $this->drupalLogin($account);
-    $this->drupalGet('/dl/apps/test/app.dmg');
+    $this->drupalGet('/dl/apps/test/app.zip');
     $this->assertSession()->statusCodeEquals(200);
     $this->assertSame([], $this->files());
   }
