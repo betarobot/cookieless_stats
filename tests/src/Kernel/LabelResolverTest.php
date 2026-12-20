@@ -52,9 +52,9 @@ class LabelResolverTest extends KernelTestBase {
     $rows = $labels->annotate('page', [['dkey' => 'forum:12'], ['dkey' => 'view:related:page_1:7/news'], ['dkey' => 'route:user.login']]);
     $this->assertSame(['General forum', 'Related to Food', 'Log in'], array_column($rows, 'label'));
     $this->assertSame('/user/login', $rows[2]['url']->toString());
-    // A route is of the kind of the module its name starts with; an unknown
-    // type has none.
-    $this->assertSame(['', 'View', 'User'], array_column($rows, 'kind'));
+    // A route is of the kind of the module its name starts with; a view names
+    // itself; an unknown type has none.
+    $this->assertSame(['', 'View: Related', 'User'], array_column($rows, 'kind'));
   }
 
   /**
@@ -89,17 +89,41 @@ class LabelResolverTest extends KernelTestBase {
     $this->assertSame('/stories', $rows[0]['url']->toString());
     $this->assertSame('/stories/7', $rows[1]['url']->toString());
     $this->assertSame('/stories/archive', $rows[2]['url']->toString());
-    $this->assertSame(['View', 'View', 'View', 'System', ''], array_column($rows, 'kind'));
+    $this->assertSame(['View: Stories', 'View: Stories', 'View: Stories', 'System: 404', ''], array_column($rows, 'kind'));
     // Error pages and missing routes are not linked.
     $this->assertNull($rows[3]['url']);
     $this->assertNull($rows[4]['url']);
 
-    // A view served as the front page is named for it.
+    // A view served as the front page is named for it, while keeping the view
+    // name in its kind so the site owner knows which view serves it.
     $this->config('system.site')->set('page.front', '/stories')->save();
     $rows = $labels->annotate('page', [['dkey' => 'view:stories:page_1']]);
     $this->assertSame('Front page', $rows[0]['label']);
-    $this->assertSame('View', $rows[0]['kind']);
+    $this->assertSame('View: Stories', $rows[0]['kind']);
     $this->assertSame('/', $rows[0]['url']->toString());
+
+    // describe() gives parent bundle and display/route details.
+    $view_info = $labels->describe('page', 'view:stories:page_2:7');
+    $this->assertSame('view:stories', $view_info['bundle']);
+    $this->assertStringContainsString('stories:page_2', $view_info['detail']);
+    $this->assertStringContainsString('7', $view_info['detail']);
+    $route_info = $labels->describe('page', 'route:system.404');
+    $this->assertSame('System: 404', $route_info['kind']);
+    $this->assertSame('Route: system.404', $route_info['detail']);
+
+    // Non-page dimensions get readable labels, kinds and URLs.
+    $refs = $labels->annotate('referrer', [['dkey' => '(direct)'], ['dkey' => '(other)'], ['dkey' => 'example.org']]);
+    $this->assertSame(['Direct', 'Other referrers', 'example.org'], array_column($refs, 'label'));
+    $this->assertSame(['No referrer', 'Capped', ''], array_column($refs, 'kind'));
+
+    $downloads = $labels->annotate('download', [['dkey' => '/files/app.zip'], ['dkey' => 'dl.example.org/app.dmg'], ['dkey' => '(other)']]);
+    $this->assertSame(['ZIP', 'External · DMG', 'Capped'], array_column($downloads, 'kind'));
+    $this->assertSame('/files/app.zip', $downloads[0]['url']->toString());
+    $this->assertNull($downloads[1]['url']);
+
+    $devices = $labels->annotate('device', [['dkey' => 'desktop'], ['dkey' => 'mobile']]);
+    $this->assertSame(['Desktop', 'Mobile'], array_column($devices, 'label'));
+    $this->assertSame(['Device', 'Device'], array_column($devices, 'kind'));
   }
 
 }

@@ -21,17 +21,17 @@ class Tracker {
   /**
    * Largest accepted request body, in bytes.
    */
-  const MAX_BODY = 4096;
+  public const MAX_BODY = 4096;
 
   /**
    * The per-IP flood limit as a multiple of the per-visitor limit.
    */
-  const IP_FLOOD_FACTOR = 5;
+  public const IP_FLOOD_FACTOR = 5;
 
   /**
    * Minimum seconds between two writes of the private address flag.
    */
-  const PRIVATE_IP_FLAG_INTERVAL = 3600;
+  public const PRIVATE_IP_FLAG_INTERVAL = 3600;
 
   /**
    * Constructs a Tracker.
@@ -403,8 +403,11 @@ class Tracker {
       return ['', ''];
     }
     $parts = parse_url($referrer);
-    $host = is_array($parts) ? ($parts['host'] ?? '') : '';
-    if ($host === '') {
+    if (!is_array($parts) || !in_array(strtolower($parts['scheme'] ?? ''), ['http', 'https'], TRUE)) {
+      return ['', ''];
+    }
+    $host = (string) ($parts['host'] ?? '');
+    if ($host === '' || preg_match('/[\x00-\x20\x7F]/', $host)) {
       return ['', ''];
     }
     $host = self::stripWww(mb_strtolower($host));

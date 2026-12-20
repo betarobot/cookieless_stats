@@ -24,12 +24,12 @@ class RouteSubscriber extends RouteSubscriberBase {
   /**
    * The endpoint path used when none is configured.
    */
-  const DEFAULT_PATH = '/_c/e';
+  public const DEFAULT_PATH = '/_c/e';
 
   /**
    * State key holding the endpoint path of the last router build.
    */
-  const STATE_KEY = 'cookieless_stats.endpoint_built';
+  public const STATE_KEY = 'cookieless_stats.endpoint_built';
 
   /**
    * Whether the router being built moves the endpoint.

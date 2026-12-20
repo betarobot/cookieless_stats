@@ -23,7 +23,7 @@
         body,
         keepalive: true,
         headers: { 'Content-Type': 'application/json' },
-      });
+      }).catch(() => {});
     }
   }
 

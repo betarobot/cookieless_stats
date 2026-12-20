@@ -5,8 +5,8 @@
  * Install, update and uninstall functions for Cookieless Stats.
  */
 
-use Drupal\Core\Hook\Attribute\LegacyRequirementsHook;
 use Drupal\cookieless_stats\Hook\CookielessStatsRequirements;
+use Drupal\Core\Hook\Attribute\LegacyRequirementsHook;
 
 /**
  * Implements hook_schema().
@@ -196,7 +196,26 @@ function cookieless_stats_uninstall(): void {
 function cookieless_stats_update_10001(): void {
   $schema = \Drupal::database()->schema();
   if (!$schema->tableExists('cookieless_stats_download')) {
-    $schema->createTable('cookieless_stats_download', cookieless_stats_schema()['cookieless_stats_download']);
+    $schema->createTable('cookieless_stats_download', [
+      'description' => 'Raw download clicks, short-lived.',
+      'fields' => [
+        'did' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
+        'ts' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+        'day' => ['type' => 'int', 'not null' => TRUE, 'default' => 0, 'description' => 'YYYYMMDD in the site timezone.'],
+        'visitor' => ['type' => 'char', 'length' => 32, 'not null' => TRUE, 'default' => ''],
+        'file' => [
+          'type' => 'varchar',
+          'length' => 255,
+          'not null' => TRUE,
+          'default' => '',
+          'description' => 'Path on this site, or host and path elsewhere.',
+        ],
+      ],
+      'primary key' => ['did'],
+      'indexes' => [
+        'day' => ['day'],
+      ],
+    ]);
   }
   $config = \Drupal::configFactory()->getEditable('cookieless_stats.settings');
   if ($config->get('download_extensions') === NULL) {
@@ -223,7 +242,25 @@ function cookieless_stats_update_10002(): void {
 function cookieless_stats_update_10003(): void {
   $schema = \Drupal::database()->schema();
   if (!$schema->tableExists('cookieless_stats_rejected')) {
-    $schema->createTable('cookieless_stats_rejected', cookieless_stats_schema()['cookieless_stats_rejected']);
+    $schema->createTable('cookieless_stats_rejected', [
+      'description' => 'Requests filtered as automated or opted out, counted per day, page and reason.',
+      'fields' => [
+        'day' => ['type' => 'int', 'not null' => TRUE, 'default' => 0, 'description' => 'YYYYMMDD in the site timezone.'],
+        'page' => [
+          'type' => 'varchar',
+          'length' => 255,
+          'not null' => TRUE,
+          'default' => '',
+          'description' => 'Page key from the signed page context, as the daily page dimension; empty for the download route.',
+        ],
+        'reason' => ['type' => 'varchar', 'length' => 16, 'not null' => TRUE, 'default' => ''],
+        'count' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      ],
+      'primary key' => ['day', 'page', 'reason'],
+      'indexes' => [
+        'day' => ['day'],
+      ],
+    ]);
   }
 }
 

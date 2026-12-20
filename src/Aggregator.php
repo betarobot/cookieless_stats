@@ -15,12 +15,17 @@ class Aggregator {
    * The rest is summed into one row with the key (other), so forged paths or
    * referrers cannot grow the daily table without bound.
    */
-  const DIM_LIMIT = 1000;
+  public const DIM_LIMIT = 1000;
 
   /**
    * The unbounded dimensions and the metric that ranks their keys.
    */
-  const CAPPED_DIMS = ['path' => 'pageviews', 'referrer' => 'visits', 'download' => 'pageviews'];
+  public const CAPPED_DIMS = [
+    'path' => 'pageviews',
+    'page_path' => 'pageviews',
+    'referrer' => 'visits',
+    'download' => 'pageviews',
+  ];
 
   /**
    * Constructs an Aggregator.
@@ -61,6 +66,9 @@ class Aggregator {
       $this->add($groups, 'total', '', $hit, $exit);
       $this->add($groups, 'path', $hit->path, $hit, $exit);
       $this->add($groups, 'page', $hit->type . ':' . $hit->pkey, $hit, $exit);
+      // Record which URL path hit each page so routes (such as 404/403 or
+      // custom routes), views and aliased pages can be broken down by path.
+      $this->add($groups, 'page_path', mb_substr($hit->type . ':' . $hit->pkey . '|' . $hit->path, 0, 255), $hit, $exit);
       // Any page type with a bundle, including types other modules add.
       if ($hit->bundle !== '') {
         $this->add($groups, 'bundle', $hit->type . ':' . $hit->bundle, $hit, $exit);

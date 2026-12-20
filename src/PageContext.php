@@ -16,12 +16,12 @@ class PageContext {
    * Pattern of a page type: core's node, view, term and route, or one that a
    * hook_cookieless_stats_page_context_alter() implementation adds.
    */
-  const TYPE_PATTERN = '/^[a-z][a-z0-9_]{0,15}$/';
+  public const TYPE_PATTERN = '/^[a-z][a-z0-9_]{0,15}$/';
 
   /**
    * Longest accepted page key, in bytes.
    */
-  const MAX_KEY = 128;
+  public const MAX_KEY = 128;
 
   /**
    * Constructs a PageContext.

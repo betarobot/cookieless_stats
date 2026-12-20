@@ -17,7 +17,7 @@ class SaltManager {
   /**
    * State key holding the date and the salt.
    */
-  const STATE_KEY = 'cookieless_stats.salt';
+  public const STATE_KEY = 'cookieless_stats.salt';
 
   /**
    * Constructs a SaltManager.

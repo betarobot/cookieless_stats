@@ -18,22 +18,22 @@ class Report {
   /**
    * The metric columns.
    */
-  const METRICS = ['pageviews', 'visitors', 'visits', 'entries', 'exits'];
+  public const METRICS = ['pageviews', 'visitors', 'visits', 'entries', 'exits'];
 
   /**
    * Ranges longer than this many days are bucketed by week.
    */
-  const WEEKLY_THRESHOLD = 120;
+  public const WEEKLY_THRESHOLD = 120;
 
   /**
    * Most keys put into one IN condition.
    */
-  const KEY_CHUNK = 1000;
+  public const KEY_CHUNK = 1000;
 
   /**
    * Rejection reasons that mark a bot. Privacy is a person opting out.
    */
-  const BOT_REASONS = ['ua', 'headless', 'headers', 'flood'];
+  public const BOT_REASONS = ['ua', 'headless', 'headers', 'flood'];
 
   /**
    * Live days (today and pending), resolved lazily once per instance.
@@ -242,6 +242,28 @@ class Report {
     }
     uksort($counts, fn(string $a, string $b) => [$counts[$b], $a] <=> [$counts[$a], $b]);
     return $limit > 0 ? array_slice($counts, 0, $limit, TRUE) : $counts;
+  }
+
+  /**
+   * Returns filtered bot requests of one page, broken down by reason.
+   *
+   * @return int[]
+   *   Counts keyed by reason, highest first, then by reason name.
+   */
+  public function filteredByReason(Range $r, string $page): array {
+    $query = $this->database->select('cookieless_stats_rejected', 'r')
+      ->condition('r.day', [$r->from, $r->to], 'BETWEEN')
+      ->condition('r.reason', self::BOT_REASONS, 'IN')
+      ->condition('r.page', $page);
+    $query->addField('r', 'reason');
+    $query->addExpression('SUM([r].[count])', 'total');
+    $query->groupBy('r.reason');
+    $counts = [];
+    foreach ($query->execute() as $row) {
+      $counts[(string) $row->reason] = (int) $row->total;
+    }
+    uksort($counts, fn(string $a, string $b) => [$counts[$b], $a] <=> [$counts[$a], $b]);
+    return $counts;
   }
 
   /**

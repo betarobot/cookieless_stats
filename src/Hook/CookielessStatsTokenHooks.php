@@ -21,7 +21,7 @@ class CookielessStatsTokenHooks {
   /**
    * Count tokens and the column each reads.
    */
-  const COUNTS = [
+  public const COUNTS = [
     'cookieless-views' => 'total_views',
     'cookieless-views-7d' => 'views_7d',
     'cookieless-views-30d' => 'views_30d',

@@ -15,7 +15,7 @@ class Rollup {
   /**
    * The most days filtered-request counts are kept.
    */
-  const REJECTED_RETENTION_DAYS = 90;
+  public const REJECTED_RETENTION_DAYS = 90;
 
   /**
    * Constructs a Rollup.

@@ -10,17 +10,17 @@ final class Range {
   /**
    * Presets selectable with the "range" query parameter, in days.
    */
-  const PRESETS = ['7d' => 7, '30d' => 30, '90d' => 90, '12m' => 365];
+  public const PRESETS = ['7d' => 7, '30d' => 30, '90d' => 90, '12m' => 365];
 
   /**
    * Default number of days when the query is missing or invalid.
    */
-  const DEFAULT_DAYS = 30;
+  public const DEFAULT_DAYS = 30;
 
   /**
    * Longest accepted custom range, in days.
    */
-  const MAX_DAYS = 731;
+  public const MAX_DAYS = 731;
 
   /**
    * Constructs a range.

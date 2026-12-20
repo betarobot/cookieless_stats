@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Drupal\cookieless_stats\Hook;
 
 use Drupal\Component\Datetime\TimeInterface;
+use Drupal\cookieless_stats\Range;
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Datetime\DateFormatterInterface;
@@ -12,7 +13,6 @@ use Drupal\Core\Extension\Requirement\RequirementSeverity;
 use Drupal\Core\Hook\Attribute\Hook;
 use Drupal\Core\State\StateInterface;
 use Drupal\Core\StringTranslation\StringTranslationTrait;
-use Drupal\cookieless_stats\Range;
 
 /**
  * Status report requirements for Cookieless Stats.

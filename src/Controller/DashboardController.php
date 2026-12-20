@@ -12,7 +12,6 @@ use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\DependencyInjection\AutowireTrait;
-use Drupal\Core\DependencyInjection\ContainerInjectionInterface;
 use Drupal\Core\Url;
 use Drupal\node\NodeInterface;
 use Symfony\Component\HttpFoundation\Request;
@@ -21,19 +20,19 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 /**
  * Dashboard, drill-down and node Stats tab.
  */
-class DashboardController extends ControllerBase implements ContainerInjectionInterface {
+class DashboardController extends ControllerBase {
 
   use AutowireTrait;
 
   /**
    * Dimensions that can be drilled into.
    */
-  const DIMENSIONS = ['page', 'bundle', 'path', 'referrer'];
+  public const DIMENSIONS = ['page', 'bundle', 'path', 'referrer', 'download', 'device', 'browser'];
 
   /**
    * Most items of a listing page that are looked up for its breakdown.
    */
-  const LISTING_LIMIT = 500;
+  public const LISTING_LIMIT = 500;
 
   /**
    * Range parameters of the current request, kept on drill-down links.
@@ -71,13 +70,23 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
     $sections[] = $this->tableSection($this->t('Top referrers'), 'referrer', $this->report->top($range, 'referrer'), 'visits');
     $sections[] = $this->downloadSection($this->report->top($range, 'download', 20));
     $sections[] = $this->contentSection($this->report->top($range, 'bundle', 20));
+    $devices = $this->labels->annotate('device', $this->report->top($range, 'device'));
+    foreach ($devices as &$row) {
+      $row['url'] = $this->detailUrl('device', $row['dkey']);
+    }
+    unset($row);
     $sections[] = [
       'title' => $this->t('Devices'),
-      'content' => $this->chart->hbar($this->report->top($range, 'device'), 'dkey', 'visits', (string) $this->t('Devices')),
+      'content' => $this->chart->hbar($devices, 'label', 'visits', (string) $this->t('Devices')),
     ];
+    $browsers = $this->labels->annotate('browser', $this->report->top($range, 'browser'));
+    foreach ($browsers as &$row) {
+      $row['url'] = $this->detailUrl('browser', $row['dkey']);
+    }
+    unset($row);
     $sections[] = [
       'title' => $this->t('Browsers'),
-      'content' => $this->chart->hbar($this->report->top($range, 'browser'), 'dkey', 'visits', (string) $this->t('Browsers')),
+      'content' => $this->chart->hbar($browsers, 'label', 'visits', (string) $this->t('Browsers')),
     ];
     $sections[] = [
       'title' => $this->t('Pageviews by weekday and hour'),
@@ -88,14 +97,24 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
   }
 
   /**
-   * Drill-down of one page, bundle, path or referrer.
+   * Drill-down of one page, bundle, path, referrer, download, device or browser.
    */
-  public function detail(Request $request, string $dim, string $dkey): array {
+  public function detail(Request $request, string $dim, string $dkey = ''): array {
     if (!in_array($dim, self::DIMENSIONS, TRUE)) {
       throw new NotFoundHttpException();
     }
+    $key_param = FALSE;
+    if ($dkey === '') {
+      $dkey = (string) $request->query->get('key', '');
+      $key_param = TRUE;
+    }
+    if ($dkey === '') {
+      throw new NotFoundHttpException();
+    }
     $range = $this->prepare($request);
-    $build = $this->detailBuild($range, $dim, $dkey, 'cookieless_stats.detail', ['dim' => $dim, 'dkey' => $dkey]);
+    $params = $key_param ? ['dim' => $dim] : ['dim' => $dim, 'dkey' => $dkey];
+    $extra_query = $key_param ? ['key' => $dkey] : [];
+    $build = $this->detailBuild($range, $dim, $dkey, 'cookieless_stats.detail', $params, $extra_query);
     $build['#title'] = $this->t('Stats: @label', ['@label' => $this->labels->label($dim, $dkey)]);
     return $build;
   }
@@ -125,18 +144,20 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
   /**
    * Builds a filtered report.
    */
-  protected function detailBuild(Range $range, string $dim, string $dkey, string $route, array $params): array {
+  protected function detailBuild(Range $range, string $dim, string $dkey, string $route, array $params, array $extra_query = []): array {
     $totals = $this->report->totals($range, $dim, $dkey);
     $sections = [$this->trafficSection($range, $dim, $dkey)];
 
-    $sections[] = [
-      'title' => $this->t('Landings and exits'),
-      'content' => [
-        '#type' => 'table',
-        '#header' => [$this->t('Landings'), $this->t('Exits')],
-        '#rows' => [[$totals['entries'], $totals['exits']]],
-      ],
-    ];
+    if (in_array($dim, ['page', 'bundle', 'path'], TRUE)) {
+      $sections[] = [
+        'title' => $this->t('Landings and exits'),
+        'content' => [
+          '#type' => 'table',
+          '#header' => [$this->t('Landings'), $this->t('Exits')],
+          '#rows' => [[$totals['entries'], $totals['exits']]],
+        ],
+      ];
+    }
 
     // Page keys of a view start with its id. Node and term pages carry no
     // bundle, so their keys are looked up from the bundle's entities.
@@ -149,6 +170,12 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
       $keys = $this->bundlePageKeys($dkey);
     }
     elseif ($dim === 'page') {
+      $path_rows = $this->pagePaths($range, $dkey);
+      if ($path_rows) {
+        $section = $this->tableSection($this->t('Paths'), 'path', $path_rows, 'pageviews');
+        $section['help'] = $this->t('URL paths that reached this page.');
+        $sections[] = $section;
+      }
       // A category or a view listing: break it down by the items it lists.
       $items = $this->listingPageKeys($dkey);
       if ($items !== NULL) {
@@ -171,7 +198,118 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
       }
     }
     $filtered = $dim === 'page' ? ($this->report->filtered($range, [$dkey])[$dkey] ?? 0) : NULL;
-    return $this->build($range, $this->report->kpis($range, $dim, $dkey, $totals), $totals, $sections, $route, $params, $filtered);
+    if ($filtered) {
+      $sections[] = $this->filteredReasonsSection($this->report->filteredByReason($range, $dkey));
+    }
+    return $this->build(
+      $range,
+      $this->report->kpis($range, $dim, $dkey, $totals),
+      $totals,
+      $sections,
+      $route,
+      $params,
+      $filtered,
+      $this->detailContext($dim, $dkey),
+      $extra_query,
+      $dim === 'download',
+    );
+  }
+
+  /**
+   * Returns the top URL paths recorded for one page key.
+   */
+  protected function pagePaths(Range $range, string $dkey): array {
+    $prefix = $dkey . '|';
+    $rows = $this->report->top($range, 'page_path', 20, 'pageviews', $prefix);
+    $len = strlen($prefix);
+    foreach ($rows as &$row) {
+      $row['dkey'] = substr($row['dkey'], $len);
+    }
+    unset($row);
+    return array_values(array_filter($rows, fn(array $row) => $row['dkey'] !== ''));
+  }
+
+  /**
+   * Builds the context bar shown at the top of a detail page.
+   */
+  protected function detailContext(string $dim, string $dkey): array {
+    $info = $this->labels->describe($dim, $dkey);
+    $items = [
+      'back' => [
+        '#type' => 'link',
+        '#title' => $this->t('← Overview'),
+        '#url' => Url::fromRoute('cookieless_stats.dashboard', [], ['query' => $this->rangeQuery]),
+        '#attributes' => ['class' => ['cls-context__back']],
+      ],
+    ];
+    if ($info['kind'] !== '') {
+      $items['kind'] = [
+        '#type' => 'inline_template',
+        '#template' => '<span class="cls-kind">{{ kind }}</span>',
+        '#context' => ['kind' => $info['kind']],
+      ];
+    }
+    if ($info['detail'] !== '') {
+      $items['detail'] = [
+        '#type' => 'inline_template',
+        '#template' => '<span class="cls-context__detail">{{ detail }}</span>',
+        '#context' => ['detail' => $info['detail']],
+      ];
+    }
+    if ($info['bundle'] !== NULL) {
+      $items['bundle'] = [
+        '#type' => 'link',
+        '#title' => $this->labels->label('bundle', $info['bundle']),
+        '#url' => $this->detailUrl('bundle', $info['bundle']),
+        '#attributes' => ['class' => ['cls-context__link']],
+      ];
+    }
+    if ($info['url'] instanceof Url) {
+      $items['open'] = [
+        '#type' => 'link',
+        '#title' => $this->t('Open ↗'),
+        '#url' => $info['url'],
+        '#attributes' => [
+          'class' => ['cls-context__link'],
+          'aria-label' => $this->t('Open @label', ['@label' => $info['label']]),
+        ],
+      ];
+    }
+    return [
+      '#type' => 'container',
+      '#attributes' => ['class' => ['cls-context']],
+      'items' => $items,
+    ];
+  }
+
+  /**
+   * Builds the filtered requests breakdown by reason for a page.
+   */
+  protected function filteredReasonsSection(array $reasons): array {
+    $max = max(array_merge([0], array_values($reasons)));
+    $labels = [
+      'ua' => $this->t('Bot user agent'),
+      'headless' => $this->t('Headless browser'),
+      'headers' => $this->t('Missing browser headers'),
+      'flood' => $this->t('Flood limit'),
+    ];
+    $table_rows = [];
+    foreach ($reasons as $reason => $count) {
+      $table_rows[] = [
+        $labels[$reason] ?? $reason,
+        $count,
+        $this->barCell($count, $max),
+      ];
+    }
+    return [
+      'title' => $this->t('Filtered requests by reason'),
+      'content' => [
+        '#type' => 'table',
+        '#header' => [$this->t('Reason'), $this->filteredHeader(), ''],
+        '#rows' => $table_rows,
+        '#empty' => $this->t('Nothing filtered'),
+      ],
+    ];
   }
 
   /**
@@ -215,7 +353,7 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
     }
     $view = $config->getExecutable();
     try {
-      if (!$view->setDisplay($display_id)) {
+      if (!$view->setDisplay($display_id) || !$view->access($display_id)) {
         return NULL;
       }
       $view->setArguments($args === '' ? [] : explode('/', $args));
@@ -261,14 +399,26 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
     if (!$tids || !$this->database->schema()->tableExists('taxonomy_index')) {
       return $tids ? NULL : [];
     }
-    $query = $this->database->select('taxonomy_index', 'ti')
-      ->condition('ti.tid', $tids, 'IN')
-      ->groupBy('ti.nid')
-      ->range(0, self::LISTING_LIMIT);
-    $query->addField('ti', 'nid');
-    $query->addExpression('MAX(ti.created)', 'latest');
-    $query->orderBy('latest', 'DESC');
-    return array_map(fn($nid) => 'node:' . $nid, $query->execute()->fetchCol());
+    $latest = [];
+    foreach (array_chunk(array_values(array_unique($tids)), Report::KEY_CHUNK) as $chunk) {
+      $query = $this->database->select('taxonomy_index', 'ti')
+        ->condition('ti.tid', $chunk, 'IN')
+        ->groupBy('ti.nid')
+        ->range(0, self::LISTING_LIMIT);
+      $query->addField('ti', 'nid');
+      $query->addExpression('MAX(ti.created)', 'latest');
+      $query->orderBy('latest', 'DESC');
+      foreach ($query->execute() as $row) {
+        $nid = (int) $row->nid;
+        $ts = (int) $row->latest;
+        if (!isset($latest[$nid]) || $ts > $latest[$nid]) {
+          $latest[$nid] = $ts;
+        }
+      }
+    }
+    arsort($latest);
+    $nids = array_slice(array_keys($latest), 0, self::LISTING_LIMIT);
+    return array_map(fn($nid) => 'node:' . $nid, $nids);
   }
 
   /**
@@ -277,13 +427,16 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
   protected function trafficSection(Range $range, string $dim = 'total', string $dkey = ''): array {
     $series = $this->report->series($range, $dim, $dkey);
     $visitors = (string) $this->t('Visitors');
-    $pageviews = (string) $this->t('Pageviews');
+    $second = $dim === 'download' ? (string) $this->t('Downloads') : (string) $this->t('Pageviews');
+    $chart_title = $dim === 'download'
+      ? (string) $this->t('Visitors and downloads')
+      : (string) $this->t('Visitors and pageviews');
     return [
       'title' => $this->t('Traffic'),
       'content' => $this->chart->line(
         $series['labels'],
-        [$visitors => $series['visitors'], $pageviews => $series['pageviews']],
-        (string) $this->t('Visitors and pageviews'),
+        [$visitors => $series['visitors'], $second => $series['pageviews']],
+        $chart_title,
       ),
     ];
   }
@@ -384,11 +537,12 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
    *   Rows of the download dimension, where pageviews holds the downloads.
    */
   protected function downloadSection(array $rows): array {
+    $rows = $this->labels->annotate('download', $rows);
     $max = max(array_merge([0], array_column($rows, 'pageviews')));
     $table_rows = [];
     foreach ($rows as $row) {
       $table_rows[] = [
-        $row['dkey'],
+        $this->labelCell($row, 'download'),
         $row['pageviews'],
         $row['visitors'],
         $this->barCell($row['pageviews'], $max),
@@ -454,14 +608,13 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
   /**
    * Builds the label cell of a row.
    *
-   * A page opens its own stats, with a second link to the page itself and
-   * its kind, such as the content type, beside the name. Other
-   * rows link to their URL, when they have one.
+   * Every drillable dimension opens its own stats, with a second link to the
+   * page or file itself when it has a URL, and its kind beside the name.
    */
   protected function labelCell(array $row, string $dim): array|string {
-    if ($dim === 'page') {
+    if (in_array($dim, self::DIMENSIONS, TRUE)) {
       $data = [
-        'stats' => ['#type' => 'link', '#title' => $row['label'], '#url' => $this->detailUrl('page', $row['dkey'])],
+        'stats' => ['#type' => 'link', '#title' => $row['label'], '#url' => $this->detailUrl($dim, $row['dkey'])],
       ];
       if ($row['url'] instanceof Url) {
         $data['open'] = [
@@ -493,8 +646,15 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
 
   /**
    * Builds a drill-down link that keeps the selected date range.
+   *
+   * Keys starting with a slash (paths and local downloads) are passed in the
+   * query string so web servers never collapse leading slashes or reject
+   * encoded slashes in path segments.
    */
   protected function detailUrl(string $dim, string $dkey): Url {
+    if (str_starts_with($dkey, '/')) {
+      return Url::fromRoute('cookieless_stats.detail', ['dim' => $dim], ['query' => ['key' => $dkey] + $this->rangeQuery]);
+    }
     return Url::fromRoute('cookieless_stats.detail', ['dim' => $dim, 'dkey' => $dkey], ['query' => $this->rangeQuery]);
   }
 
@@ -515,14 +675,19 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
   /**
    * Assembles the page.
    */
-  protected function build(Range $range, array $kpis, array $totals, array $sections, string $route, array $params, ?int $filtered = NULL): array {
+  protected function build(Range $range, array $kpis, array $totals, array $sections, string $route, array $params, ?int $filtered = NULL, array $context = [], array $extra_query = [], bool $download = FALSE): array {
     $tiles = [];
-    $labels = [
-      'visitors' => $this->t('Visitors'),
-      'visits' => $this->t('Visits'),
-      'pageviews' => $this->t('Pageviews'),
-      'pages_per_visit' => $this->t('Pages/visit'),
-    ];
+    $labels = $download
+      ? [
+        'visitors' => $this->t('Visitors'),
+        'pageviews' => $this->t('Downloads'),
+      ]
+      : [
+        'visitors' => $this->t('Visitors'),
+        'visits' => $this->t('Visits'),
+        'pageviews' => $this->t('Pageviews'),
+        'pages_per_visit' => $this->t('Pages/visit'),
+      ];
     foreach ($labels as $key => $label) {
       $change = $kpis[$key]['change'];
       $tiles[] = [
@@ -544,7 +709,8 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
     }
     return [
       '#theme' => 'cookieless_stats_dashboard',
-      '#picker' => $this->picker($range, $route, $params),
+      '#context' => $context,
+      '#picker' => $this->picker($range, $route, $params, $extra_query),
       '#kpis' => $tiles,
       '#kpi_help' => $this->t('Visitors = sum of daily unique visitors (visitor-days); the same person on two days counts twice.'),
       '#empty' => $totals['pageviews'] === 0,
@@ -557,13 +723,13 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
   /**
    * Builds the range picker: preset links and a from/to GET form.
    */
-  protected function picker(Range $range, string $route, array $params): array {
+  protected function picker(Range $range, string $route, array $params, array $extra_query = []): array {
     $links = [];
     foreach (array_keys(Range::PRESETS) as $preset) {
       $links[] = [
         '#type' => 'link',
         '#title' => $preset,
-        '#url' => Url::fromRoute($route, $params, ['query' => ['range' => $preset]]),
+        '#url' => Url::fromRoute($route, $params, ['query' => $extra_query + ['range' => $preset]]),
       ];
     }
     return [
@@ -572,9 +738,10 @@ class DashboardController extends ControllerBase implements ContainerInjectionIn
       'presets' => ['#theme' => 'item_list', '#items' => $links],
       'custom' => [
         '#type' => 'inline_template',
-        '#template' => '<form method="get" action="{{ action }}"><label>{{ from_label }} <input type="date" name="from" value="{{ from }}" required></label> <label>{{ to_label }} <input type="date" name="to" value="{{ to }}" required></label> <input type="submit" class="button button--small" value="{{ apply }}"></form>',
+        '#template' => '<form method="get" action="{{ action }}">{% for name, value in extra %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}<label>{{ from_label }} <input type="date" name="from" value="{{ from }}" required></label> <label>{{ to_label }} <input type="date" name="to" value="{{ to }}" required></label> <input type="submit" class="button button--small" value="{{ apply }}"></form>',
         '#context' => [
-          'action' => Url::fromRoute($route, $params)->toString(),
+          'action' => Url::fromRoute($route, $params)->toString(TRUE)->getGeneratedUrl(),
+          'extra' => $extra_query,
           'from_label' => $this->t('From'),
           'to_label' => $this->t('To'),
           'apply' => $this->t('Apply'),

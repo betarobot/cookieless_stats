@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Drupal\cookieless_stats\Hook;
 
+use Drupal\cookieless_stats\PageAttachments;
+use Drupal\cookieless_stats\Rollup;
+use Drupal\cookieless_stats\SaltManager;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Entity\Display\EntityViewDisplayInterface;
 use Drupal\Core\Entity\EntityTypeBundleInfoInterface;
@@ -11,9 +14,6 @@ use Drupal\Core\Hook\Attribute\Hook;
 use Drupal\Core\Routing\RouteMatchInterface;
 use Drupal\Core\StringTranslation\StringTranslationTrait;
 use Drupal\Core\Url;
-use Drupal\cookieless_stats\PageAttachments;
-use Drupal\cookieless_stats\Rollup;
-use Drupal\cookieless_stats\SaltManager;
 use Drupal\node\NodeInterface;
 
 /**

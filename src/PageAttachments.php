@@ -2,13 +2,14 @@
 
 namespace Drupal\cookieless_stats;
 
+use Drupal\Core\Cache\CacheableMetadata;
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Path\CurrentPathStack;
 use Drupal\Core\Path\PathMatcherInterface;
-use Drupal\path_alias\AliasManagerInterface;
 use Drupal\Core\Routing\AdminContext;
 use Drupal\Core\Session\AccountInterface;
 use Drupal\Core\Url;
+use Drupal\path_alias\AliasManagerInterface;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
@@ -59,15 +60,22 @@ class PageAttachments {
     }
 
     $json = $this->pageContext->encode($this->pageContext->build());
+    $endpoint_url = Url::fromRoute('cookieless_stats.hit')->toString(TRUE);
+    $download_url = Url::fromRoute('cookieless_stats.download')->toString(TRUE);
+    $cache = CacheableMetadata::createFromRenderArray($attachments)
+      ->addCacheableDependency($endpoint_url)
+      ->addCacheableDependency($download_url);
+    $cache->applyTo($attachments);
+
     $attachments['#attached']['library'][] = 'cookieless_stats/beacon';
     $attachments['#attached']['drupalSettings']['cookielessStats'] = [
-      'endpoint' => Url::fromRoute('cookieless_stats.hit')->toString(),
+      'endpoint' => $endpoint_url->getGeneratedUrl(),
       'ctx' => $json,
       'sig' => $this->pageContext->sign($json),
       'ps' => (string) $config->get('privacy_signals'),
       'eng' => (bool) $config->get('require_engagement'),
       'dl' => array_values((array) $config->get('download_extensions')),
-      'dlr' => Url::fromRoute('cookieless_stats.download')->toString() . '/',
+      'dlr' => $download_url->getGeneratedUrl() . '/',
     ];
   }
 

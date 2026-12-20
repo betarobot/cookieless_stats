@@ -16,7 +16,7 @@ class ErrorRecorder {
   /**
    * Minimum seconds between two stored errors.
    */
-  const INTERVAL = 3600;
+  public const INTERVAL = 3600;
 
   /**
    * Constructs an ErrorRecorder.

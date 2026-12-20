@@ -152,10 +152,19 @@ class DashboardTest extends BrowserTestBase {
     $this->drupalLogin($this->drupalCreateUser(['view cookieless stats']));
     $this->drupalGet('/admin/reports/cookieless-stats');
     $this->assertSession()->pageTextContains('Downloads');
-    $row = $this->assertSession()->elementExists('xpath', '//table[.//th[text()="File"]]//tr[td[1][text()="/files/app.zip"]]');
+    $row = $this->assertSession()->elementExists('xpath', '//table[.//th[text()="File"]]//tr[td[1][a[text()="/files/app.zip"]]]');
     $cells = $row->findAll('css', 'td');
     $this->assertSame('3', trim($cells[1]->getText()));
     $this->assertSame('2', trim($cells[2]->getText()));
+    $this->assertSession()->elementTextEquals('xpath', '//table[.//th[text()="File"]]//span[@class="cls-kind"]', 'ZIP');
+
+    // Clicking the download opens its drill-down via the ?key= query param.
+    $this->clickLink('/files/app.zip');
+    $this->assertSession()->statusCodeEquals(200);
+    $this->assertSession()->pageTextContains('Stats: /files/app.zip');
+    $this->assertSession()->pageTextContains('Local file download');
+    $this->assertSession()->elementTextEquals('xpath', '//div[@class="cls-kpi"][div[@class="cls-kpi__label"][text()="Downloads"]]/div[@class="cls-kpi__value"]', '3');
+    $this->assertSession()->pageTextNotContains('Landings and exits');
   }
 
   /**
@@ -188,9 +197,13 @@ class DashboardTest extends BrowserTestBase {
     $this->assertSession()->elementExists('xpath', '//a[text()="Blog"][contains(@href, "/admin/reports/cookieless-stats/page/view")]');
     $this->assertSession()->linkByHrefExists('/blog-test');
     $this->assertSession()->pageTextContains('node ' . $gone->id() . ' (deleted)');
-    // Each page row carries its kind: the content type, or View.
+    // Each page row carries its kind: the content type, or which View.
     $this->assertSession()->elementTextEquals('xpath', '(//td[a[contains(text(), "Great")]]/span[@class="cls-kind"])[1]', 'Article');
-    $this->assertSession()->elementTextEquals('xpath', '(//td[a[text()="Blog"]]/span[@class="cls-kind"])[1]', 'View');
+    $this->assertSession()->elementTextEquals('xpath', '(//td[a[text()="Blog"]]/span[@class="cls-kind"])[1]', 'View: Blog');
+    // Referrers, devices and browsers link to their drill-downs.
+    $this->assertSession()->elementExists('xpath', '//section[h2[text()="Top referrers"]]//a[text()="Direct"][contains(@href, "/admin/reports/cookieless-stats/referrer/")]');
+    $this->assertSession()->elementExists('xpath', '//section[h2[text()="Devices"]]//a[contains(@href, "/admin/reports/cookieless-stats/device/desktop")]');
+    $this->assertSession()->elementExists('xpath', '//section[h2[text()="Browsers"]]//a[contains(@href, "/admin/reports/cookieless-stats/browser/Chrome")]');
     $this->assertSession()->pageTextContains('Visitors');
     $this->assertSame(1, substr_count($this->getSession()->getPage()->getText(), 'visitor-days'));
     $this->assertSession()->elementsCount('css', '.cls-legend li', 2);
@@ -207,13 +220,62 @@ class DashboardTest extends BrowserTestBase {
     $this->drupalGet('/admin/reports/cookieless-stats/bundle/view:blog', ['query' => ['range' => 'garbage']]);
     $this->assertSession()->statusCodeEquals(200);
 
-    // The node tab shows the node's own pageview count.
+    // The node tab shows the node's own pageview count and context bar.
     $this->drupalGet('/node/' . $node->id() . '/stats');
     $this->assertSession()->statusCodeEquals(200);
     $this->assertSession()->elementTextEquals('xpath', '(//div[@class="cls-kpi"])[3]/div[@class="cls-kpi__value"]', '2');
+    $this->assertSession()->pageTextContains('Content: Article');
+    $this->assertSession()->pageTextContains('Paths');
+    $this->assertSession()->linkExists('/node/1');
     $this->placeBlock('local_tasks_block');
     $this->drupalGet('/node/' . $node->id());
     $this->assertSession()->linkByHrefExists('/node/' . $node->id() . '/stats');
+
+    // View detail page describes the display, links to the view bundle, and
+    // lists the URL paths that reached it.
+    $this->drupalGet('/admin/reports/cookieless-stats/page/view:blog:page_1');
+    $this->assertSession()->statusCodeEquals(200);
+    $this->assertSession()->pageTextContains('View: Blog');
+    $this->assertSession()->pageTextContains('blog:page_1');
+    $this->assertSession()->linkExists('← Overview');
+    $this->assertSession()->linkExists('/blog-test');
+
+    // Device and browser drill-downs load cleanly.
+    $this->drupalGet('/admin/reports/cookieless-stats/device/desktop');
+    $this->assertSession()->statusCodeEquals(200);
+    $this->assertSession()->pageTextContains('Stats: Desktop');
+    $this->drupalGet('/admin/reports/cookieless-stats/browser/Chrome');
+    $this->assertSession()->statusCodeEquals(200);
+    $this->assertSession()->pageTextContains('Stats: Chrome');
+    $this->drupalGet('/admin/reports/cookieless-stats/referrer/(direct)');
+    $this->assertSession()->statusCodeEquals(200);
+    $this->assertSession()->pageTextContains('Stats: Direct');
+  }
+
+  /**
+   * System routes such as 404 break down into the URL paths that hit them.
+   */
+  public function testRoutePathBreakdown(): void {
+    $this->hit(['t' => 'route', 'k' => 'system.404', 'b' => ''], '/missing-one');
+    $this->hit(['t' => 'route', 'k' => 'system.404', 'b' => ''], '/missing-one', '203.0.113.6');
+    $this->hit(['t' => 'route', 'k' => 'system.404', 'b' => ''], '/missing-two');
+    $this->drupalLogin($this->drupalCreateUser(['view cookieless stats']));
+
+    $this->drupalGet('/admin/reports/cookieless-stats');
+    $this->assertSession()->elementTextEquals('xpath', '(//td[a[text()="Page not found"]]/span[@class="cls-kind"])[1]', 'System: 404');
+
+    $this->drupalGet('/admin/reports/cookieless-stats/page/route:system.404');
+    $this->assertSession()->statusCodeEquals(200);
+    $this->assertSession()->pageTextContains('Route: system.404');
+    $this->assertSession()->pageTextContains('Paths');
+    $this->assertSession()->linkExists('/missing-one');
+    $this->assertSession()->linkExists('/missing-two');
+
+    // Clicking a path opens its path drill-down.
+    $this->clickLink('/missing-one');
+    $this->assertSession()->statusCodeEquals(200);
+    $this->assertSession()->pageTextContains('Stats: /missing-one');
+    $this->assertSession()->elementTextEquals('xpath', '(//div[@class="cls-kpi"])[3]/div[@class="cls-kpi__value"]', '2');
   }
 
   /**
@@ -347,6 +409,8 @@ class DashboardTest extends BrowserTestBase {
 
     $this->drupalGet('/node/' . $node->id() . '/stats');
     $this->assertSession()->elementTextEquals('xpath', '//div[@class="cls-kpi"][div[@class="cls-kpi__label"][text()="Filtered"]]/div[@class="cls-kpi__value"]', '5');
+    $this->assertSession()->pageTextContains('Filtered requests by reason');
+    $this->assertSession()->pageTextContains('Bot user agent');
   }
 
 }

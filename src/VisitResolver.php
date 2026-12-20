@@ -13,12 +13,12 @@ class VisitResolver {
   /**
    * Number of recent paths kept per visit.
    */
-  const RECENT_PATHS = 5;
+  public const RECENT_PATHS = 5;
 
   /**
    * Maximum encoded length of the recent_paths column.
    */
-  const MAX_RECENT_PATHS_LENGTH = 1400;
+  public const MAX_RECENT_PATHS_LENGTH = 1400;
 
   /**
    * Constructs a VisitResolver.

@@ -80,6 +80,20 @@
   fill: var(--cls-series-1);
 }
 
+.cls-bar-link {
+  cursor: pointer;
+}
+
+.cls-bar-link:hover .cls-text,
+.cls-bar-link:focus .cls-text {
+  fill: var(--cls-series-1);
+}
+
+.cls-bar-link:hover .cls-bar,
+.cls-bar-link:focus .cls-bar {
+  fill-opacity: 0.85;
+}
+
 .cls-point:focus,
 .cls-bar:focus,
 .cls-cell:focus {
@@ -148,6 +162,25 @@
 
 .cls-tooltip[hidden] {
   display: none;
+}
+
+/* Detail page context bar: overview link, kind badge, metadata, actions. */
+.cls-dashboard .cls-context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem 0.75rem;
+  align-items: center;
+  margin: 0 0 0.75rem;
+  font-size: 0.8125rem;
+  color: var(--cls-muted);
+}
+
+.cls-context .cls-kind {
+  margin-left: 0;
+}
+
+.cls-context__detail {
+  color: var(--cls-muted);
 }
 
 /* Range picker: segmented presets and an inline from/to form. */
@@ -434,7 +467,8 @@
   color: var(--cls-series-1);
 }
 
-.cls-section .cls-kind {
+.cls-section .cls-kind,
+.cls-context .cls-kind {
   display: inline-block;
   margin-left: 0.25em;
   padding: 0 0.4em;

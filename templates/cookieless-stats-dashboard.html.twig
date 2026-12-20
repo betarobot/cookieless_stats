@@ -4,6 +4,7 @@
  * Dashboard layout. Variables are prepared by DashboardController.
  *
  * Available variables:
+ * - context: Optional context bar render array on detail pages.
  * - picker: The range picker render array.
  * - kpis: List of tiles with label, value, change, change_class, description.
  * - kpi_help: Visible explanation of the Visitors figure.
@@ -12,6 +13,9 @@
  */
 #}
 <div class="cls-dashboard">
+  {% if context %}
+    {{ context }}
+  {% endif %}
   {{ picker }}
   {% if empty %}
     <p class="cls-empty">{{ 'No data'|t }}</p>

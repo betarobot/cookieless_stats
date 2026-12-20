@@ -43,7 +43,7 @@ class LabelResolver {
   /**
    * Routes whose pages are reached by an error, never by a link.
    */
-  const UNLINKED_ROUTES = ['system.401', 'system.403', 'system.404', 'system.4xx'];
+  public const UNLINKED_ROUTES = ['system.401', 'system.403', 'system.404', 'system.4xx'];
 
   /**
    * Adds "label", "kind" and "url" (Url or NULL) to rows that have a dkey.
@@ -76,6 +76,84 @@ class LabelResolver {
   }
 
   /**
+   * Returns label, kind, url, parent bundle key and detail text for one key.
+   *
+   * @return array
+   *   Keys: label (string), kind (string), url (Url|null),
+   *   bundle (string|null), detail (string).
+   */
+  public function describe(string $dim, string $dkey): array {
+    $resolved = $this->resolve($dim, [$dkey])[$dkey];
+    $bundle = NULL;
+    $detail = '';
+    if ($dim === 'page') {
+      [$type, $key] = explode(':', $dkey, 2) + [1 => ''];
+      if ($type === 'node' && ctype_digit($key) && $this->entityTypeManager->hasDefinition('node')) {
+        $entity = $this->entityTypeManager->getStorage('node')->load($key);
+        if ($entity) {
+          $bundle = 'node:' . $entity->bundle();
+        }
+        $detail = $dkey;
+      }
+      elseif ($type === 'term' && ctype_digit($key) && $this->entityTypeManager->hasDefinition('taxonomy_term')) {
+        $entity = $this->entityTypeManager->getStorage('taxonomy_term')->load($key);
+        if ($entity) {
+          $bundle = 'term:' . $entity->bundle();
+        }
+        $detail = $dkey;
+      }
+      elseif ($type === 'view') {
+        [$view_id, $display_id, $args] = explode(':', $key, 3) + [1 => '', 2 => ''];
+        $view = $this->entityTypeManager->hasDefinition('view')
+          ? $this->entityTypeManager->getStorage('view')->load($view_id)
+          : NULL;
+        if ($view) {
+          $bundle = 'view:' . $view_id;
+          $displays = $view->get('display');
+          $display_title = $displays[$display_id]['display_title'] ?? $display_id;
+          $detail = $args !== ''
+            ? (string) $this->t('Display: @title (@id, args: @args)', ['@title' => $display_title, '@id' => "$view_id:$display_id", '@args' => $args])
+            : (string) $this->t('Display: @title (@id)', ['@title' => $display_title, '@id' => "$view_id:$display_id"]);
+        }
+        else {
+          $detail = $dkey;
+        }
+      }
+      elseif ($type === 'route') {
+        $detail = (string) $this->t('Route: @route', ['@route' => $key]);
+      }
+      else {
+        $detail = $dkey;
+      }
+    }
+    elseif ($dim === 'bundle') {
+      $detail = $dkey;
+    }
+    elseif ($dim === 'referrer') {
+      if ($dkey === '(direct)') {
+        $detail = (string) $this->t('Visits with no external referrer header.');
+      }
+      elseif ($dkey === '(other)') {
+        $detail = (string) $this->t('Referrers beyond the daily top @limit limit.', ['@limit' => Aggregator::DIM_LIMIT]);
+      }
+    }
+    elseif ($dim === 'path' && $dkey === '(other)') {
+      $detail = (string) $this->t('Paths beyond the daily top @limit limit.', ['@limit' => Aggregator::DIM_LIMIT]);
+    }
+    elseif ($dim === 'download') {
+      if ($dkey === '(other)') {
+        $detail = (string) $this->t('Downloads beyond the daily top @limit limit.', ['@limit' => Aggregator::DIM_LIMIT]);
+      }
+      else {
+        $detail = str_starts_with($dkey, '/')
+          ? (string) $this->t('Local file download')
+          : (string) $this->t('External file download');
+      }
+    }
+    return $resolved + ['bundle' => $bundle, 'detail' => $detail];
+  }
+
+  /**
    * Resolves keys to labels and URLs.
    *
    * @param string $dim
@@ -91,7 +169,7 @@ class LabelResolver {
     $out = [];
     if (!in_array($dim, ['page', 'bundle'], TRUE)) {
       foreach ($dkeys as $dkey) {
-        $out[$dkey] = ['label' => $dkey, 'kind' => '', 'url' => NULL];
+        $out[$dkey] = $this->otherLabel($dim, $dkey);
       }
       return $this->alter($out, $dim);
     }
@@ -180,7 +258,11 @@ class LabelResolver {
       case 'term':
         $entity = $entities[$type][$key] ?? NULL;
         if (!$entity) {
-          return ['label' => "$type $key (deleted)", 'url' => NULL];
+          return [
+            'label' => (string) $this->t('@type @key (deleted)', ['@type' => $type, '@key' => $key]),
+            'kind' => $type === 'node' ? (string) $this->t('Content') : (string) $this->t('Taxonomy'),
+            'url' => NULL,
+          ];
         }
         return [
           'label' => (string) $entity->label(),
@@ -192,17 +274,22 @@ class LabelResolver {
         [$view_id, $display_id, $args] = explode(':', $key, 3) + [1 => '', 2 => ''];
         $view = $entities['view'][$view_id] ?? NULL;
         if (!$view) {
-          return ['label' => "view $key (deleted)", 'url' => NULL];
+          return [
+            'label' => (string) $this->t('view @key (deleted)', ['@key' => $key]),
+            'kind' => (string) $this->t('View'),
+            'url' => NULL,
+          ];
         }
         $displays = $view->get('display');
         $arg_list = $args === '' ? [] : explode('/', $args);
-        $label = $this->viewLabel((string) $view->label(), $displays, $display_id);
+        $view_name = (string) $view->label();
+        $label = $this->viewLabel($view_name, $displays, $display_id);
         if ($arg_list) {
           $label .= ': ' . implode(', ', $arg_list);
         }
         return [
           'label' => $label,
-          'kind' => (string) $this->t('View'),
+          'kind' => (string) $this->t('View: @view', ['@view' => $view_name]),
           'url' => $this->routeUrl("view.$view_id.$display_id", $arg_list),
         ];
 
@@ -234,6 +321,9 @@ class LabelResolver {
    * by the module their name starts with, as core and contrib routes are.
    */
   protected function routeKind(string $name): string {
+    if (in_array($name, self::UNLINKED_ROUTES, TRUE)) {
+      return (string) $this->t('System: @code', ['@code' => substr($name, 7)]);
+    }
     $module = strstr($name, '.', TRUE);
     if ($module === 'system') {
       return (string) $this->t('System');
@@ -242,6 +332,74 @@ class LabelResolver {
       return $this->moduleList->getName($module);
     }
     return '';
+  }
+
+  /**
+   * Resolves a key of a non-page, non-bundle dimension.
+   */
+  protected function otherLabel(string $dim, string $dkey): array {
+    switch ($dim) {
+      case 'referrer':
+        if ($dkey === '(direct)') {
+          return ['label' => (string) $this->t('Direct'), 'kind' => (string) $this->t('No referrer'), 'url' => NULL];
+        }
+        if ($dkey === '(other)') {
+          return ['label' => (string) $this->t('Other referrers'), 'kind' => (string) $this->t('Capped'), 'url' => NULL];
+        }
+        return ['label' => $dkey, 'kind' => '', 'url' => NULL];
+
+      case 'path':
+        if ($dkey === '(other)') {
+          return ['label' => (string) $this->t('Other paths'), 'kind' => (string) $this->t('Capped'), 'url' => NULL];
+        }
+        return ['label' => $dkey, 'kind' => '', 'url' => $this->pathUrl($dkey)];
+
+      case 'download':
+        if ($dkey === '(other)') {
+          return ['label' => (string) $this->t('Other downloads'), 'kind' => (string) $this->t('Capped'), 'url' => NULL];
+        }
+        $ext = strtoupper((string) pathinfo($dkey, PATHINFO_EXTENSION));
+        if (str_starts_with($dkey, '/')) {
+          return ['label' => $dkey, 'kind' => $ext, 'url' => $this->pathUrl($dkey)];
+        }
+        $kind = $ext !== ''
+          ? (string) $this->t('External · @ext', ['@ext' => $ext])
+          : (string) $this->t('External');
+        return ['label' => $dkey, 'kind' => $kind, 'url' => NULL];
+
+      case 'device':
+        $label = match ($dkey) {
+          'desktop' => (string) $this->t('Desktop'),
+          'mobile' => (string) $this->t('Mobile'),
+          'tablet' => (string) $this->t('Tablet'),
+          'other' => (string) $this->t('Other'),
+          default => ucfirst($dkey),
+        };
+        return ['label' => $label, 'kind' => (string) $this->t('Device'), 'url' => NULL];
+
+      case 'browser':
+        return ['label' => $dkey, 'kind' => (string) $this->t('Browser'), 'url' => NULL];
+
+      default:
+        return ['label' => $dkey, 'kind' => '', 'url' => NULL];
+    }
+  }
+
+  /**
+   * Builds a local URL from a normalized path, or NULL when invalid.
+   */
+  protected function pathUrl(string $path): ?Url {
+    if (!str_starts_with($path, '/')) {
+      return NULL;
+    }
+    try {
+      $url = Url::fromUserInput($path);
+      $url->toString(TRUE);
+      return $url;
+    }
+    catch (\Exception) {
+      return NULL;
+    }
   }
 
   /**
@@ -337,8 +495,9 @@ class LabelResolver {
         }
       }
       $url = Url::fromRoute($name, $params);
-      // Fail here rather than while the dashboard renders.
-      $url->toString();
+      // Fail here rather than while the dashboard renders. Collect metadata
+      // explicitly so URL generation does not leak into the render context.
+      $url->toString(TRUE);
       return $url;
     }
     catch (\Exception) {
@@ -356,14 +515,19 @@ class LabelResolver {
     $kind = $type === 'view' ? 'view' : $type . '_bundle';
     $entity = $entities[$kind][$key] ?? NULL;
     if (!$entity) {
-      return ['label' => "$type $key (deleted)", 'url' => NULL];
+      return ['label' => (string) $this->t('@type @key (deleted)', ['@type' => $type, '@key' => $key]), 'url' => NULL];
     }
     $prefix = match ($type) {
       'node' => (string) $this->t('Content'),
       'term' => (string) $this->t('Vocabulary'),
       default => (string) $this->t('View'),
     };
-    return ['label' => $prefix . ': ' . $entity->label(), 'url' => NULL];
+    $bundle_kind = match ($type) {
+      'node' => (string) $this->t('Content type'),
+      'term' => (string) $this->t('Vocabulary'),
+      default => (string) $this->t('View'),
+    };
+    return ['label' => $prefix . ': ' . $entity->label(), 'kind' => $bundle_kind, 'url' => NULL];
   }
 
   /**

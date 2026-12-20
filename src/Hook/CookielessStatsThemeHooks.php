@@ -19,6 +19,7 @@ class CookielessStatsThemeHooks {
     return [
       'cookieless_stats_dashboard' => [
         'variables' => [
+          'context' => [],
           'picker' => [],
           'kpis' => [],
           'kpi_help' => '',

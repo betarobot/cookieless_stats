@@ -3,6 +3,7 @@
 namespace Drupal\cookieless_stats;
 
 use Drupal\Core\StringTranslation\StringTranslationTrait;
+use Drupal\Core\Url;
 
 /**
  * Builds render arrays for server-side SVG charts.
@@ -13,15 +14,15 @@ class ChartBuilder {
 
   use StringTranslationTrait;
 
-  const WIDTH = 640;
-  const LINE_WIDTH = 880;
-  const LINE_HEIGHT = 170;
-  const HBAR_WIDTH = 420;
-  const PLOT_LEFT = 40;
-  const PLOT_RIGHT = 864;
-  const PLOT_TOP = 12;
-  const PLOT_BOTTOM = 142;
-  const MAX_X_LABELS = 10;
+  public const WIDTH = 640;
+  public const LINE_WIDTH = 880;
+  public const LINE_HEIGHT = 170;
+  public const HBAR_WIDTH = 420;
+  public const PLOT_LEFT = 40;
+  public const PLOT_RIGHT = 864;
+  public const PLOT_TOP = 12;
+  public const PLOT_BOTTOM = 142;
+  public const MAX_X_LABELS = 10;
 
   /**
    * Builds a line chart with a data table fallback.
@@ -93,10 +94,18 @@ class ChartBuilder {
       }
     }
 
-    // The title stays out of the translatable string: it is plain text that
-    // the template escapes once.
-    $aria = $title . ', ' . $this->formatPlural($count, '1 day', '@count days')->render();
-    $aria .= $max > 0 ? ', peak ' . $this->num($max) . ' on ' . $peak_label : ', no data';
+    $days = $this->formatPlural($count, '1 day', '@count days');
+    $aria = $max > 0
+      ? $this->t('@title, @days, peak @max on @label', [
+        '@title' => $title,
+        '@days' => $days,
+        '@max' => $this->num($max),
+        '@label' => $peak_label,
+      ])
+      : $this->t('@title, @days, no data', [
+        '@title' => $title,
+        '@days' => $days,
+      ]);
 
     $header = [$this->t('Date')];
     $rows = [];
@@ -152,10 +161,13 @@ class ChartBuilder {
     $bar_left = 90;
     $bar_width = 270;
     $bars = [];
+    $table_rows = [];
     foreach ($rows as $i => $row) {
       $label = (string) ($row[$labelKey] ?? '');
       $value = (float) ($row[$valueKey] ?? 0);
       $width = $max > 0 ? $value / $max * $bar_width : 0;
+      $url_obj = ($row['url'] ?? NULL) instanceof Url ? $row['url'] : NULL;
+      $url_str = $url_obj ? $url_obj->toString(TRUE)->getGeneratedUrl() : (is_string($row['url'] ?? NULL) ? $row['url'] : '');
       $bars[] = [
         'y' => $i * $row_height + 4,
         'text_y' => $i * $row_height + 17,
@@ -166,12 +178,20 @@ class ChartBuilder {
         'short' => mb_strlen($label) > 14 ? mb_substr($label, 0, 13) . '…' : $label,
         'value' => $this->num($value),
         'text' => $label . ': ' . $this->num($value),
+        'url' => $url_str,
       ];
+      $label_cell = $url_obj
+        ? ['data' => ['#type' => 'link', '#title' => $label, '#url' => $url_obj]]
+        : $label;
+      $table_rows[] = [$label_cell, $this->num($value)];
     }
-    $aria = $title;
-    if ($rows) {
-      $aria .= ', ' . count($rows) . ' items, highest ' . $this->num($max);
-    }
+    $aria = $rows
+      ? $this->t('@title, @count items, highest @max', [
+        '@title' => $title,
+        '@count' => count($rows),
+        '@max' => $this->num($max),
+      ])
+      : $title;
     return [
       '#theme' => 'cookieless_stats_hbar',
       '#attached' => ['library' => ['cookieless_stats/dashboard']],
@@ -182,7 +202,7 @@ class ChartBuilder {
       '#table' => [
         '#type' => 'table',
         '#header' => [$this->t('Label'), $this->t('Value')],
-        '#rows' => array_map(fn($bar) => [$bar['label'], $bar['value']], $bars),
+        '#rows' => $table_rows,
       ],
     ];
   }
@@ -267,7 +287,13 @@ class ChartBuilder {
     for ($h = 0; $h < 24; $h += 3) {
       $hour_labels[] = ['x' => $left + $h * $cell_w, 'text' => sprintf('%02d', $h)];
     }
-    $aria = $title . ($peak > 0 ? ', busiest ' . $peak_text . ' with ' . $peak : ', no data');
+    $aria = $peak > 0
+      ? $this->t('@title, busiest @slot with @peak', [
+        '@title' => $title,
+        '@slot' => $peak_text,
+        '@peak' => $peak,
+      ])
+      : $this->t('@title, no data', ['@title' => $title]);
     return [
       '#theme' => 'cookieless_stats_heatmap',
       '#attached' => ['library' => ['cookieless_stats/dashboard']],

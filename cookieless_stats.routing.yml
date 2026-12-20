@@ -39,10 +39,11 @@ cookieless_stats.detail:
   defaults:
     _controller: '\Drupal\cookieless_stats\Controller\DashboardController::detail'
     _title: 'Cookieless stats'
+    dkey: ''
   requirements:
     _permission: 'view cookieless stats'
-    dim: 'page|bundle|path|referrer'
-    dkey: '.+'
+    dim: 'page|bundle|path|referrer|download|device|browser'
+    dkey: '.*'
   options:
     _admin_route: TRUE
 
