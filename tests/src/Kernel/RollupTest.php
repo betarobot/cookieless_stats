@@ -508,4 +508,34 @@ class RollupTest extends KernelTestBase {
     $this->assertSame(['20260208'], array_map('strval', $days));
   }
 
+  /**
+   * Trailing spaces in normalized or legacy raw paths never collide on rollup.
+   */
+  public function testTrailingSpacePathsMerge(): void {
+    $this->assertSame('/news/item', \Drupal\cookieless_stats\Tracker::normalizePath('/news/item%20'));
+    $this->assertSame('/news/item', \Drupal\cookieless_stats\Tracker::normalizePath('/news/item%20/'));
+
+    $db = $this->container->get('database');
+    foreach (['/news/item', '/news/item '] as $i => $path) {
+      $db->insert('cookieless_stats_hit')->fields([
+        'ts' => self::T0 + $i,
+        'day' => self::DAY,
+        'hour' => 12,
+        'host' => 'acsh.org',
+        'visitor' => str_repeat((string) ($i + 1), 32),
+        'vid' => $i + 1,
+        'path' => $path,
+        'type' => 'node',
+        'pkey' => '99',
+        'bundle' => 'article',
+        'is_entry' => 1,
+      ])->execute();
+    }
+    $this->tomorrow();
+    $this->assertSame(1, $this->container->get('cookieless_stats.rollup')->run());
+    $rows = $this->daily();
+    $this->assertSame([2, 2, 2, 2, 2], $rows['path:/news/item']);
+    $this->assertSame([2, 2, 2, 2, 2], $rows['page_path:node:99|/news/item']);
+  }
+
 }

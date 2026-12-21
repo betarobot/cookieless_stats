@@ -6,6 +6,7 @@ use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Core\Cache\CacheTagsInvalidatorInterface;
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Database\Connection;
+use Drupal\Core\Database\IntegrityConstraintViolationException;
 
 /**
  * Rolls raw rows up into daily aggregates, keeps counters fresh and prunes.
@@ -92,12 +93,42 @@ class Rollup {
     $transaction = $this->database->startTransaction();
     $this->database->delete('cookieless_stats_daily')->condition('day', $day)->execute();
     foreach (array_chunk($rows, 500) as $chunk) {
-      $insert = $this->database->insert('cookieless_stats_daily')
-        ->fields(['day', 'host', 'dim', 'dkey', 'pageviews', 'visitors', 'visits', 'entries', 'exits']);
-      foreach ($chunk as $row) {
-        $insert->values(['day' => $day] + $row);
+      try {
+        $insert = $this->database->insert('cookieless_stats_daily')
+          ->fields(['day', 'host', 'dim', 'dkey', 'pageviews', 'visitors', 'visits', 'entries', 'exits']);
+        foreach ($chunk as $row) {
+          $insert->values(['day' => $day] + $row);
+        }
+        $insert->execute();
       }
-      $insert->execute();
+      catch (IntegrityConstraintViolationException) {
+        // Two distinct PHP keys (for example differing only by Unicode
+        // accent equivalence under a DB collation) mapped to the same primary
+        // key: merge the chunk row by row so rollup never gets stuck.
+        foreach ($chunk as $row) {
+          $key = [
+            'day' => $day,
+            'host' => $row['host'],
+            'dim' => $row['dim'],
+            'dkey' => $row['dkey'],
+          ];
+          $this->database->merge('cookieless_stats_daily')
+            ->keys($key)
+            ->insertFields($key + [
+              'pageviews' => $row['pageviews'],
+              'visitors' => $row['visitors'],
+              'visits' => $row['visits'],
+              'entries' => $row['entries'],
+              'exits' => $row['exits'],
+            ])
+            ->expression('pageviews', 'pageviews + :pv', [':pv' => $row['pageviews']])
+            ->expression('visitors', 'visitors + :vis', [':vis' => $row['visitors']])
+            ->expression('visits', 'visits + :v', [':v' => $row['visits']])
+            ->expression('entries', 'entries + :en', [':en' => $row['entries']])
+            ->expression('exits', 'exits + :ex', [':ex' => $row['exits']])
+            ->execute();
+        }
+      }
     }
     unset($transaction);
   }

@@ -62,14 +62,18 @@ class Aggregator {
       ->condition('h.day', $day)
       ->execute();
     foreach ($result as $hit) {
-      $host = (string) $hit->host;
+      $host = rtrim((string) $hit->host);
+      $path = rtrim((string) $hit->path);
+      if ($path === '') {
+        $path = '/';
+      }
       $exit = ($exit_hids[(int) $hit->vid] ?? NULL) === (int) $hit->hid;
       $this->add($groups[$host], 'total', '', $hit, $exit);
-      $this->add($groups[$host], 'path', $hit->path, $hit, $exit);
+      $this->add($groups[$host], 'path', $path, $hit, $exit);
       $this->add($groups[$host], 'page', $hit->type . ':' . $hit->pkey, $hit, $exit);
       // Record which URL path hit each page so routes (such as 404/403 or
       // custom routes), views and aliased pages can be broken down by path.
-      $this->add($groups[$host], 'page_path', mb_substr($hit->type . ':' . $hit->pkey . '|' . $hit->path, 0, 255), $hit, $exit);
+      $this->add($groups[$host], 'page_path', rtrim(mb_substr($hit->type . ':' . $hit->pkey . '|' . $path, 0, 255)), $hit, $exit);
       // Any page type with a bundle, including types other modules add.
       // Route hits recorded before route bundles existed derive the module
       // from the route name.
@@ -219,6 +223,9 @@ class Aggregator {
    * A reduced hit (no visitor hash) adds a page view only.
    */
   protected function add(?array &$groups, string $dim, string $dkey, object $hit, bool $exit): void {
+    // Strip trailing whitespace so keys never collide under MySQL PAD SPACE
+    // collations.
+    $dkey = rtrim($dkey);
     $groups ??= [];
     $group = &$groups[$dim][$dkey];
     $group['pageviews'] = ($group['pageviews'] ?? 0) + 1;

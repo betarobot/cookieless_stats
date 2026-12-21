@@ -349,12 +349,12 @@ class Tracker {
     $p = mb_strtolower($p);
     $p = preg_replace('#/{2,}#', '/', $p);
     if ($p !== '/') {
-      $p = rtrim($p, '/');
+      $p = rtrim($p, "/ \t");
     }
     if ($p === '') {
       $p = '/';
     }
-    return mb_substr($p, 0, 255);
+    return rtrim(mb_substr($p, 0, 255));
   }
 
   /**
