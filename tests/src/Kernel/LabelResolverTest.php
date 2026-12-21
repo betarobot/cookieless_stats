@@ -110,6 +110,27 @@ class LabelResolverTest extends KernelTestBase {
     $route_info = $labels->describe('page', 'route:system.404');
     $this->assertSame('System: 404', $route_info['kind']);
     $this->assertSame('Route: system.404', $route_info['detail']);
+    $this->assertSame('route:system', $route_info['bundle']);
+
+    // Bundle labels cover views, modules, system and custom types.
+    $bundles = $labels->annotate('bundle', [
+      ['dkey' => 'view:stories'],
+      ['dkey' => 'route:user'],
+      ['dkey' => 'route:system'],
+      ['dkey' => 'forum:general'],
+    ]);
+    $this->assertSame(['Stories', 'User', 'System', 'forum:general'], array_column($bundles, 'label'));
+    $this->assertSame(['View', 'Module', 'System', ''], array_column($bundles, 'kind'));
+
+    // Paths carry their resolved page title as subtitle and page kind as badge.
+    $paths = $labels->annotate('path', [
+      ['dkey' => '/stories'],
+      ['dkey' => '/missing'],
+      ['dkey' => '(other)'],
+    ], ['/stories' => 'view:stories:page_1', '/missing' => 'route:system.404']);
+    $this->assertSame(['/stories', '/missing', 'Other URLs'], array_column($paths, 'label'));
+    $this->assertSame(['Front page', 'Page not found', ''], array_column($paths, 'subtitle'));
+    $this->assertSame(['View: Stories', 'System: 404', 'Capped'], array_column($paths, 'kind'));
 
     // Non-page dimensions get readable labels, kinds and URLs.
     $refs = $labels->annotate('referrer', [['dkey' => '(direct)'], ['dkey' => '(other)'], ['dkey' => 'example.org']]);

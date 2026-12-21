@@ -10,6 +10,7 @@
  */
 
 use Drupal\Core\Routing\RouteMatchInterface;
+use Symfony\Component\HttpFoundation\Request;
 
 /**
  * @addtogroup hooks
@@ -50,9 +51,11 @@ function hook_cookieless_stats_page_context_alter(array &$context, RouteMatchInt
  *   Keyed by dimension key, such as "node:5" or "view:frontpage:page_1" for
  *   the page dimension. Each value has:
  *   - label: plain text label; escaped on output.
- *   - kind: plain text name of the sort of page, such as a content type,
- *     a vocabulary, "View" or "System"; '' when unknown. Shown beside the
- *     label on page rows.
+ *   - kind: plain text name of the sort of page or breakdown category, such as
+ *     a content type, a vocabulary, "View", "Module" or "System"; '' when
+ *     unknown. Shown as a badge beside the label.
+ *   - subtitle: optional plain text secondary line (used on URL rows to show
+ *     the resolved page title); escaped on output.
  *   - url: a \Drupal\Core\Url to link to, or NULL.
  *   Keys core does not know are labelled with the key itself.
  * @param string $dim
@@ -66,6 +69,24 @@ function hook_cookieless_stats_labels_alter(array &$labels, string $dim) {
     if (str_starts_with($dkey, 'forum:')) {
       $label['label'] = t('Forum @id', ['@id' => substr($dkey, 6)]);
     }
+  }
+}
+
+/**
+ * Alters the canonical domain key recorded for a request.
+ *
+ * By default, the normalized HTTP host (without leading "www.") is used, or
+ * the active Domain Access domain hostname when the Domain module is enabled.
+ *
+ * @param string $host
+ *   The resolved host key, at most 128 bytes.
+ * @param \Symfony\Component\HttpFoundation\Request $request
+ *   The current beacon or download request.
+ */
+function hook_cookieless_stats_domain_alter(string &$host, Request $request) {
+  // Collapse a regional alias onto its primary domain.
+  if ($host === 'shop.example.it') {
+    $host = 'example.it';
   }
 }
 

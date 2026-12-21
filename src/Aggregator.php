@@ -58,57 +58,74 @@ class Aggregator {
 
     $groups = [];
     $result = $this->database->select('cookieless_stats_hit', 'h')
-      ->fields('h', ['hid', 'vid', 'visitor', 'path', 'type', 'pkey', 'bundle', 'hour', 'is_entry'])
+      ->fields('h', ['hid', 'vid', 'host', 'visitor', 'path', 'type', 'pkey', 'bundle', 'hour', 'is_entry'])
       ->condition('h.day', $day)
       ->execute();
     foreach ($result as $hit) {
+      $host = (string) $hit->host;
       $exit = ($exit_hids[(int) $hit->vid] ?? NULL) === (int) $hit->hid;
-      $this->add($groups, 'total', '', $hit, $exit);
-      $this->add($groups, 'path', $hit->path, $hit, $exit);
-      $this->add($groups, 'page', $hit->type . ':' . $hit->pkey, $hit, $exit);
+      $this->add($groups[$host], 'total', '', $hit, $exit);
+      $this->add($groups[$host], 'path', $hit->path, $hit, $exit);
+      $this->add($groups[$host], 'page', $hit->type . ':' . $hit->pkey, $hit, $exit);
       // Record which URL path hit each page so routes (such as 404/403 or
       // custom routes), views and aliased pages can be broken down by path.
-      $this->add($groups, 'page_path', mb_substr($hit->type . ':' . $hit->pkey . '|' . $hit->path, 0, 255), $hit, $exit);
+      $this->add($groups[$host], 'page_path', mb_substr($hit->type . ':' . $hit->pkey . '|' . $hit->path, 0, 255), $hit, $exit);
       // Any page type with a bundle, including types other modules add.
-      if ($hit->bundle !== '') {
-        $this->add($groups, 'bundle', $hit->type . ':' . $hit->bundle, $hit, $exit);
+      // Route hits recorded before route bundles existed derive the module
+      // from the route name.
+      $bundle = (string) $hit->bundle;
+      if ($bundle === '' && $hit->type === 'route') {
+        $bundle = PageContext::routeModule((string) $hit->pkey);
       }
-      $groups['hour'][(string) $hit->hour]['pageviews'] = ($groups['hour'][(string) $hit->hour]['pageviews'] ?? 0) + 1;
+      if ($bundle !== '') {
+        $this->add($groups[$host], 'bundle', $hit->type . ':' . $bundle, $hit, $exit);
+      }
+      $groups[$host]['hour'][(string) $hit->hour]['pageviews'] = ($groups[$host]['hour'][(string) $hit->hour]['pageviews'] ?? 0) + 1;
     }
 
     $rows = [];
-    foreach ($groups as $dim => $keys) {
-      foreach ($keys as $dkey => $group) {
-        $rows[] = [
-          'dim' => $dim,
-          'dkey' => (string) $dkey,
-          'pageviews' => $group['pageviews'],
-          'visitors' => isset($group['visitors']) ? count($group['visitors']) : 0,
-          'visits' => isset($group['visits']) ? count($group['visits']) : 0,
-          'entries' => $group['entries'] ?? 0,
-          'exits' => $group['exits'] ?? 0,
-        ];
+    foreach ($groups as $host => $dims) {
+      foreach ($dims as $dim => $keys) {
+        foreach ($keys as $dkey => $group) {
+          $rows[] = [
+            'host' => (string) $host,
+            'dim' => $dim,
+            'dkey' => (string) $dkey,
+            'pageviews' => $group['pageviews'],
+            'visitors' => isset($group['visitors']) ? count($group['visitors']) : 0,
+            'visits' => isset($group['visits']) ? count($group['visits']) : 0,
+            'entries' => $group['entries'] ?? 0,
+            'exits' => $group['exits'] ?? 0,
+          ];
+        }
       }
     }
     $downloads = $this->computeDownloads($day);
-    if ($downloads && !isset($groups['total'])) {
-      // A day with downloads but no page hits still needs its total row:
-      // it marks the day as rolled up.
-      $rows[] = [
-        'dim' => 'total',
-        'dkey' => '',
-        'pageviews' => 0,
-        'visitors' => 0,
-        'visits' => 0,
-        'entries' => 0,
-        'exits' => 0,
-      ];
+    $download_hosts = [];
+    foreach ($downloads as $dl) {
+      $download_hosts[$dl['host']] = TRUE;
+    }
+    foreach (array_keys($download_hosts) as $host) {
+      if (!isset($groups[$host]['total'])) {
+        // A day with downloads but no page hits still needs its total row:
+        // it marks the day as rolled up.
+        $rows[] = [
+          'host' => (string) $host,
+          'dim' => 'total',
+          'dkey' => '',
+          'pageviews' => 0,
+          'visitors' => 0,
+          'visits' => 0,
+          'entries' => 0,
+          'exits' => 0,
+        ];
+      }
     }
     return $this->capRows(array_merge($rows, $this->computeVisitDims($day), $downloads));
   }
 
   /**
-   * Computes the download dimension: one row per file.
+   * Computes the download dimension: one row per host and file.
    *
    * The pageviews column holds the number of downloads and visitors the
    * number of distinct visitors who downloaded the file.
@@ -116,33 +133,37 @@ class Aggregator {
   protected function computeDownloads(int $day): array {
     $groups = [];
     $result = $this->database->select('cookieless_stats_download', 'd')
-      ->fields('d', ['visitor', 'file'])
+      ->fields('d', ['host', 'visitor', 'file'])
       ->condition('d.day', $day)
       ->execute();
     foreach ($result as $download) {
-      $groups[$download->file]['count'] = ($groups[$download->file]['count'] ?? 0) + 1;
-      $groups[$download->file]['visitors'] ??= [];
+      $host = (string) $download->host;
+      $groups[$host][$download->file]['count'] = ($groups[$host][$download->file]['count'] ?? 0) + 1;
+      $groups[$host][$download->file]['visitors'] ??= [];
       if ($download->visitor !== '') {
-        $groups[$download->file]['visitors'][$download->visitor] = TRUE;
+        $groups[$host][$download->file]['visitors'][$download->visitor] = TRUE;
       }
     }
     $rows = [];
-    foreach ($groups as $file => $group) {
-      $rows[] = [
-        'dim' => 'download',
-        'dkey' => (string) $file,
-        'pageviews' => $group['count'],
-        'visitors' => count($group['visitors']),
-        'visits' => 0,
-        'entries' => 0,
-        'exits' => 0,
-      ];
+    foreach ($groups as $host => $files) {
+      foreach ($files as $file => $group) {
+        $rows[] = [
+          'host' => (string) $host,
+          'dim' => 'download',
+          'dkey' => (string) $file,
+          'pageviews' => $group['count'],
+          'visitors' => count($group['visitors']),
+          'visits' => 0,
+          'entries' => 0,
+          'exits' => 0,
+        ];
+      }
     }
     return $rows;
   }
 
   /**
-   * Keeps the top keys of the capped dimensions and sums the rest.
+   * Keeps the top keys of the capped dimensions per host and sums the rest.
    *
    * The summed visitors of (other) add up per-key distinct counts, so they can
    * exceed the true number of distinct visitors in the remainder.
@@ -154,19 +175,21 @@ class Aggregator {
    *   The rows with the capped dimensions reduced.
    */
   protected function capRows(array $rows): array {
-    $by_dim = [];
+    $by_bucket = [];
     foreach ($rows as $i => $row) {
       if (isset(self::CAPPED_DIMS[$row['dim']])) {
-        $by_dim[$row['dim']][$i] = $row;
+        $by_bucket[$row['host'] . "\0" . $row['dim']][$i] = $row;
       }
     }
-    foreach ($by_dim as $dim => $dim_rows) {
+    foreach ($by_bucket as $bucket => $dim_rows) {
       if (count($dim_rows) <= self::DIM_LIMIT) {
         continue;
       }
+      [$host, $dim] = explode("\0", $bucket, 2);
       $metric = self::CAPPED_DIMS[$dim];
       uasort($dim_rows, fn(array $a, array $b) => [$b[$metric], $a['dkey']] <=> [$a[$metric], $b['dkey']]);
       $other = [
+        'host' => $host,
         'dim' => $dim,
         'dkey' => '(other)',
         'pageviews' => 0,
@@ -195,7 +218,8 @@ class Aggregator {
    *
    * A reduced hit (no visitor hash) adds a page view only.
    */
-  protected function add(array &$groups, string $dim, string $dkey, object $hit, bool $exit): void {
+  protected function add(?array &$groups, string $dim, string $dkey, object $hit, bool $exit): void {
+    $groups ??= [];
     $group = &$groups[$dim][$dkey];
     $group['pageviews'] = ($group['pageviews'] ?? 0) + 1;
     if ($hit->visitor !== '') {
@@ -212,36 +236,40 @@ class Aggregator {
   protected function computeVisitDims(int $day): array {
     $groups = [];
     $result = $this->database->select('cookieless_stats_visit', 'v')
-      ->fields('v', ['visitor', 'referrer_host', 'device', 'browser', 'pageviews'])
+      ->fields('v', ['host', 'visitor', 'referrer_host', 'device', 'browser', 'pageviews'])
       ->condition('v.day', $day)
       ->execute();
     foreach ($result as $visit) {
+      $host = (string) $visit->host;
       $referrer = $visit->referrer_host === '' ? '(direct)' : $visit->referrer_host;
       $keys = ['device' => $visit->device, 'browser' => $visit->browser];
       if ($referrer !== '(internal)') {
         $keys['referrer'] = $referrer;
       }
       foreach ($keys as $dim => $dkey) {
-        $group = $groups[$dim][$dkey] ?? ['visits' => 0, 'visitors' => [], 'pageviews' => 0];
+        $group = $groups[$host][$dim][$dkey] ?? ['visits' => 0, 'visitors' => [], 'pageviews' => 0];
         $group['visits']++;
         $group['visitors'][$visit->visitor] = TRUE;
         $group['pageviews'] += (int) $visit->pageviews;
-        $groups[$dim][$dkey] = $group;
+        $groups[$host][$dim][$dkey] = $group;
       }
     }
 
     $rows = [];
-    foreach ($groups as $dim => $keys) {
-      foreach ($keys as $dkey => $group) {
-        $rows[] = [
-          'dim' => $dim,
-          'dkey' => (string) $dkey,
-          'pageviews' => $group['pageviews'],
-          'visitors' => count($group['visitors']),
-          'visits' => $group['visits'],
-          'entries' => $group['visits'],
-          'exits' => 0,
-        ];
+    foreach ($groups as $host => $dims) {
+      foreach ($dims as $dim => $keys) {
+        foreach ($keys as $dkey => $group) {
+          $rows[] = [
+            'host' => (string) $host,
+            'dim' => $dim,
+            'dkey' => (string) $dkey,
+            'pageviews' => $group['pageviews'],
+            'visitors' => count($group['visitors']),
+            'visits' => $group['visits'],
+            'entries' => $group['visits'],
+            'exits' => 0,
+          ];
+        }
       }
     }
     return $rows;

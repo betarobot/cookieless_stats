@@ -46,10 +46,12 @@ class InstallTest extends KernelTestBase {
 
     $this->container->get('module_handler')->loadInclude('cookieless_stats', 'install');
     $specs = cookieless_stats_schema();
-    $this->assertSame(['day', 'dim', 'dkey'], $specs['cookieless_stats_daily']['primary key']);
+    $this->assertSame(['day', 'host', 'dim', 'dkey'], $specs['cookieless_stats_daily']['primary key']);
     $this->assertSame(['nid'], $specs['cookieless_stats_node']['primary key']);
     $this->assertSame(['dim', 'day'], $specs['cookieless_stats_daily']['indexes']['dim_day']);
+    $this->assertSame(['host', 'dim', 'day'], $specs['cookieless_stats_daily']['indexes']['host_dim_day']);
     $this->assertTrue($schema->indexExists('cookieless_stats_daily', 'dim_day'));
+    $this->assertTrue($schema->indexExists('cookieless_stats_daily', 'host_dim_day'));
 
     $config = $this->config('cookieless_stats.settings');
     $this->assertSame(2, $config->get('raw_retention_days'));
@@ -95,7 +97,7 @@ class InstallTest extends KernelTestBase {
     $schema = $this->container->get('database')->schema();
     $this->assertTrue($schema->tableExists('cookieless_stats_rejected'));
     $this->container->get('module_handler')->loadInclude('cookieless_stats', 'install');
-    $this->assertSame(['day', 'page', 'reason'], cookieless_stats_schema()['cookieless_stats_rejected']['primary key']);
+    $this->assertSame(['day', 'host', 'page', 'reason'], cookieless_stats_schema()['cookieless_stats_rejected']['primary key']);
     cookieless_stats_update_10003();
     $schema->dropTable('cookieless_stats_rejected');
     cookieless_stats_update_10003();
@@ -168,6 +170,20 @@ class InstallTest extends KernelTestBase {
     $this->config('cookieless_stats.settings')->set('privacy_signals', 'exclude')->save();
     cookieless_stats_update_10007();
     $this->assertSame('exclude', $this->config('cookieless_stats.settings')->get('privacy_signals'));
+  }
+
+  /**
+   * Update 10008 adds the host column idempotently across all stats tables.
+   */
+  public function testUpdate10008(): void {
+    $schema = $this->container->get('database')->schema();
+    $this->container->get('module_handler')->loadInclude('cookieless_stats', 'install');
+    // Idempotent when already installed with the new schema.
+    cookieless_stats_update_10008();
+    foreach (['cookieless_stats_hit', 'cookieless_stats_visit', 'cookieless_stats_download', 'cookieless_stats_rejected', 'cookieless_stats_daily'] as $table) {
+      $this->assertTrue($schema->fieldExists($table, 'host'), $table);
+    }
+    $this->assertTrue($schema->indexExists('cookieless_stats_daily', 'host_dim_day'));
   }
 
 }

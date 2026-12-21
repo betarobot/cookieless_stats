@@ -19,6 +19,7 @@ function cookieless_stats_schema(): array {
       'ts' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
       'day' => ['type' => 'int', 'not null' => TRUE, 'default' => 0, 'description' => 'YYYYMMDD in the site timezone.'],
       'hour' => ['type' => 'int', 'size' => 'tiny', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
+      'host' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE, 'default' => ''],
       'visitor' => ['type' => 'char', 'length' => 32, 'not null' => TRUE, 'default' => ''],
       'vid' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
       'path' => ['type' => 'varchar', 'length' => 255, 'not null' => TRUE, 'default' => ''],
@@ -44,6 +45,7 @@ function cookieless_stats_schema(): array {
     'fields' => [
       'vid' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
       'day' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+      'host' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE, 'default' => ''],
       'visitor' => ['type' => 'char', 'length' => 32, 'not null' => TRUE, 'default' => ''],
       'started' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
       'last_seen' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
@@ -77,6 +79,7 @@ function cookieless_stats_schema(): array {
       'did' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
       'ts' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
       'day' => ['type' => 'int', 'not null' => TRUE, 'default' => 0, 'description' => 'YYYYMMDD in the site timezone.'],
+      'host' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE, 'default' => ''],
       'visitor' => ['type' => 'char', 'length' => 32, 'not null' => TRUE, 'default' => ''],
       'file' => [
         'type' => 'varchar',
@@ -96,6 +99,7 @@ function cookieless_stats_schema(): array {
     'description' => 'Requests filtered as automated or opted out, counted per day, page and reason.',
     'fields' => [
       'day' => ['type' => 'int', 'not null' => TRUE, 'default' => 0, 'description' => 'YYYYMMDD in the site timezone.'],
+      'host' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE, 'default' => ''],
       'page' => [
         'type' => 'varchar',
         'length' => 255,
@@ -106,7 +110,7 @@ function cookieless_stats_schema(): array {
       'reason' => ['type' => 'varchar', 'length' => 16, 'not null' => TRUE, 'default' => ''],
       'count' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
     ],
-    'primary key' => ['day', 'page', 'reason'],
+    'primary key' => ['day', 'host', 'page', 'reason'],
     'indexes' => [
       'day' => ['day'],
     ],
@@ -116,6 +120,7 @@ function cookieless_stats_schema(): array {
     'description' => 'Long-lived daily aggregates per dimension.',
     'fields' => [
       'day' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+      'host' => ['type' => 'varchar', 'length' => 128, 'not null' => TRUE, 'default' => ''],
       'dim' => ['type' => 'varchar', 'length' => 16, 'not null' => TRUE, 'default' => ''],
       'dkey' => ['type' => 'varchar', 'length' => 255, 'not null' => TRUE, 'default' => ''],
       'pageviews' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
@@ -124,9 +129,10 @@ function cookieless_stats_schema(): array {
       'entries' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
       'exits' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
     ],
-    'primary key' => ['day', 'dim', 'dkey'],
+    'primary key' => ['day', 'host', 'dim', 'dkey'],
     'indexes' => [
       'dim_day' => ['dim', 'day'],
+      'host_dim_day' => ['host', 'dim', 'day'],
     ],
   ];
 
@@ -362,6 +368,44 @@ function cookieless_stats_update_10007(): void {
     $config->set('privacy_signals', $honor === FALSE ? 'ignore' : 'reduce');
   }
   $config->clear('honor_gpc_dnt')->save();
+}
+
+/**
+ * Adds a host column to hits, visits, downloads, rejections and daily totals
+ * for multi-domain support.
+ */
+function cookieless_stats_update_10008(): void {
+  $schema = \Drupal::database()->schema();
+  $spec = [
+    'type' => 'varchar',
+    'length' => 128,
+    'not null' => TRUE,
+    'default' => '',
+  ];
+  foreach (['cookieless_stats_hit', 'cookieless_stats_visit', 'cookieless_stats_download'] as $table) {
+    if ($schema->tableExists($table) && !$schema->fieldExists($table, 'host')) {
+      $schema->addField($table, 'host', $spec);
+    }
+  }
+  if ($schema->tableExists('cookieless_stats_rejected') && !$schema->fieldExists('cookieless_stats_rejected', 'host')) {
+    $schema->dropPrimaryKey('cookieless_stats_rejected');
+    $schema->addField('cookieless_stats_rejected', 'host', $spec);
+    $schema->addPrimaryKey('cookieless_stats_rejected', ['day', 'host', 'page', 'reason']);
+  }
+  if ($schema->tableExists('cookieless_stats_daily') && !$schema->fieldExists('cookieless_stats_daily', 'host')) {
+    $schema->dropPrimaryKey('cookieless_stats_daily');
+    $schema->addField('cookieless_stats_daily', 'host', $spec);
+    $schema->addPrimaryKey('cookieless_stats_daily', ['day', 'host', 'dim', 'dkey']);
+    if (!$schema->indexExists('cookieless_stats_daily', 'host_dim_day')) {
+      $schema->addIndex('cookieless_stats_daily', 'host_dim_day', ['host', 'dim', 'day'], [
+        'fields' => [
+          'host' => $spec,
+          'dim' => ['type' => 'varchar', 'length' => 16, 'not null' => TRUE, 'default' => ''],
+          'day' => ['type' => 'int', 'not null' => TRUE, 'default' => 0],
+        ],
+      ]);
+    }
+  }
 }
 
 /**

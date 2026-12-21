@@ -208,6 +208,7 @@ class RollupTest extends KernelTestBase {
     $this->assertSame([2, 2, 2, 0, 2], $rows['bundle:node:article']);
     $this->assertSame([1, 1, 1, 1, 0], $rows['bundle:view:blog']);
     $this->assertSame([1, 1, 1, 1, 0], $rows['bundle:term:tags']);
+    $this->assertSame([1, 1, 1, 1, 1], $rows['bundle:route:contact']);
     $this->assertArrayNotHasKey('bundle:route:', $rows);
     $this->assertSame([2, 2, 2, 0, 2], $rows['path:/a1']);
     $this->assertSame([2, 1, 1, 1, 0], $rows['referrer:google.com']);

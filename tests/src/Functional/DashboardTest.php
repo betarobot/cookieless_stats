@@ -42,10 +42,10 @@ class DashboardTest extends BrowserTestBase {
   /**
    * Records a hit through the tracker service, as the beacon would.
    */
-  protected function hit(array $ctx, string $path, string $ip = '203.0.113.5'): void {
+  protected function hit(array $ctx, string $path, string $ip = '203.0.113.5', string $host = 'example.com'): void {
     $page = \Drupal::service('cookieless_stats.page_context');
     $encoded = $page->encode($ctx + ['f' => 0]);
-    $request = Request::create('http://example.com/_c/e', 'POST', [], [], [], [
+    $request = Request::create('http://' . $host . '/_c/e', 'POST', [], [], [], [
       'HTTP_USER_AGENT' => self::UA,
       'REMOTE_ADDR' => $ip,
       'HTTP_ACCEPT_LANGUAGE' => 'en',
@@ -189,17 +189,20 @@ class DashboardTest extends BrowserTestBase {
     $this->drupalGet('/admin/reports/cookieless-stats');
     $this->assertSession()->statusCodeEquals(200);
     $this->assertSession()->pageTextNotContains('No data');
-    // The title is escaped, never rendered as markup.
+    // The title is escaped in the URL subtitle, never rendered as markup.
     $this->assertSession()->responseContains('My &lt;b&gt;Great&lt;/b&gt; Post');
     $this->assertSession()->responseNotContains('<b>Great</b>');
-    // A view page without a title of its own is named by the view, and opens
-    // its own stats.
-    $this->assertSession()->elementExists('xpath', '//a[text()="Blog"][contains(@href, "/admin/reports/cookieless-stats/page/view")]');
+    // Overview is URL-first: Top URLs lists paths with Visits column, opening
+    // per-URL stats, with the resolved page title as subtitle and kind badge.
+    $top = '//section[h2[text()="Top URLs"]]//table';
+    $this->assertSession()->elementExists('xpath', $top . '//th[text()="URL"]');
+    $this->assertSession()->elementExists('xpath', $top . '//th[text()="Visits"]');
+    $this->assertSession()->elementExists('xpath', $top . '//a[text()="/blog-test"][contains(@href, "/admin/reports/cookieless-stats/path")]');
     $this->assertSession()->linkByHrefExists('/blog-test');
     $this->assertSession()->pageTextContains('node ' . $gone->id() . ' (deleted)');
-    // Each page row carries its kind: the content type, or which View.
-    $this->assertSession()->elementTextEquals('xpath', '(//td[a[contains(text(), "Great")]]/span[@class="cls-kind"])[1]', 'Article');
-    $this->assertSession()->elementTextEquals('xpath', '(//td[a[text()="Blog"]]/span[@class="cls-kind"])[1]', 'View: Blog');
+    // Each URL row carries its kind: the content type, or which View.
+    $this->assertSession()->elementTextEquals('xpath', '(//td[a[text()="/node/1"]]/span[@class="cls-kind"])[1]', 'Article');
+    $this->assertSession()->elementTextEquals('xpath', '(//td[a[text()="/blog-test"]]/span[@class="cls-kind"])[1]', 'View: Blog');
     // Referrers, devices and browsers link to their drill-downs.
     $this->assertSession()->elementExists('xpath', '//section[h2[text()="Top referrers"]]//a[text()="Direct"][contains(@href, "/admin/reports/cookieless-stats/referrer/")]');
     $this->assertSession()->elementExists('xpath', '//section[h2[text()="Devices"]]//a[contains(@href, "/admin/reports/cookieless-stats/device/desktop")]');
@@ -208,13 +211,20 @@ class DashboardTest extends BrowserTestBase {
     $this->assertSame(1, substr_count($this->getSession()->getPage()->getText(), 'visitor-days'));
     $this->assertSession()->elementsCount('css', '.cls-legend li', 2);
     $this->assertSession()->elementExists('css', 'td.cls-bar-cell span.cls-inline-bar[aria-hidden="true"]');
-    $this->assertSession()->linkExists('Content: Article');
-    $this->assertSession()->linkExists('View: Blog');
+    // Unified Breakdown table shows content types and views with category
+    // badges, Visits column, and inline bars.
+    $breakdown = '//section[h2[text()="Breakdown"]]//table';
+    $this->assertSession()->elementExists('xpath', $breakdown . '//th[text()="Visits"]');
+    $this->assertSession()->elementExists('xpath', $breakdown . '//td[a[text()="Article"]]/span[@class="cls-kind" and text()="Content type"]');
+    $this->assertSession()->elementExists('xpath', $breakdown . '//td[a[text()="Blog"]]/span[@class="cls-kind" and text()="View"]');
+    $this->assertSession()->elementExists('xpath', $breakdown . '//td[contains(@class, "cls-bar-cell")]');
 
     // Drill-down on the view bundle, with the dkey colon plain and encoded.
     foreach (['/admin/reports/cookieless-stats/bundle/view:blog', '/admin/reports/cookieless-stats/bundle/view%3Ablog'] as $path) {
       $this->drupalGet($path);
       $this->assertSession()->statusCodeEquals(200);
+      $this->assertSession()->pageTextContains('Top URLs');
+      $this->assertSession()->linkExists('/blog-test');
       $this->assertSession()->elementExists('xpath', '//a[text()="Blog"][contains(@href, "/admin/reports/cookieless-stats/page/view")]');
     }
     $this->drupalGet('/admin/reports/cookieless-stats/bundle/view:blog', ['query' => ['range' => 'garbage']]);
@@ -224,7 +234,7 @@ class DashboardTest extends BrowserTestBase {
     $this->drupalGet('/node/' . $node->id() . '/stats');
     $this->assertSession()->statusCodeEquals(200);
     $this->assertSession()->elementTextEquals('xpath', '(//div[@class="cls-kpi"])[3]/div[@class="cls-kpi__value"]', '2');
-    $this->assertSession()->pageTextContains('Content: Article');
+    $this->assertSession()->linkExists('Article');
     $this->assertSession()->pageTextContains('Paths');
     $this->assertSession()->linkExists('/node/1');
     $this->placeBlock('local_tasks_block');
@@ -239,6 +249,13 @@ class DashboardTest extends BrowserTestBase {
     $this->assertSession()->pageTextContains('blog:page_1');
     $this->assertSession()->linkExists('← Overview');
     $this->assertSession()->linkExists('/blog-test');
+
+    // URL detail page links to the resolved page and its parent breakdown.
+    $this->drupalGet('/admin/reports/cookieless-stats/path', ['query' => ['key' => '/blog-test']]);
+    $this->assertSession()->statusCodeEquals(200);
+    $this->assertSession()->pageTextContains('Stats: /blog-test');
+    $this->assertSession()->pageTextContains('View: Blog');
+    $this->assertSession()->linkExists('Blog');
 
     // Device and browser drill-downs load cleanly.
     $this->drupalGet('/admin/reports/cookieless-stats/device/desktop');
@@ -262,7 +279,14 @@ class DashboardTest extends BrowserTestBase {
     $this->drupalLogin($this->drupalCreateUser(['view cookieless stats']));
 
     $this->drupalGet('/admin/reports/cookieless-stats');
-    $this->assertSession()->elementTextEquals('xpath', '(//td[a[text()="Page not found"]]/span[@class="cls-kind"])[1]', 'System: 404');
+    $this->assertSession()->elementTextEquals('xpath', '(//td[a[text()="/missing-one"]]/span[@class="cls-kind"])[1]', 'System: 404');
+    // System appears in the unified Breakdown and drills down to its URLs.
+    $this->assertSession()->elementExists('xpath', '//section[h2[text()="Breakdown"]]//a[text()="System"][contains(@href, "/admin/reports/cookieless-stats/bundle/route")]');
+    $this->drupalGet('/admin/reports/cookieless-stats/bundle/route:system');
+    $this->assertSession()->statusCodeEquals(200);
+    $this->assertSession()->pageTextContains('Top URLs');
+    $this->assertSession()->linkExists('/missing-one');
+    $this->assertSession()->linkExists('/missing-two');
 
     $this->drupalGet('/admin/reports/cookieless-stats/page/route:system.404');
     $this->assertSession()->statusCodeEquals(200);
@@ -297,9 +321,15 @@ class DashboardTest extends BrowserTestBase {
     $this->hit(['t' => 'view', 'k' => 'blog:page_1', 'b' => 'blog'], '/blog-test');
     $this->drupalLogin($this->drupalCreateUser(['view cookieless stats', 'access content']));
 
-    // The dashboard row opens the category's stats, keeping the range.
+    // The dashboard URL row opens the URL's stats, keeping the range, and
+    // lists the items the category shows.
     $this->drupalGet('/admin/reports/cookieless-stats', ['query' => ['range' => '7d']]);
-    $this->assertSession()->elementExists('xpath', '//a[text()="News"][contains(@href, "/admin/reports/cookieless-stats/page/term") and contains(@href, "range=7d")]');
+    $this->assertSession()->elementExists('xpath', '//a[text()="/taxonomy/term/1"][contains(@href, "/admin/reports/cookieless-stats/path") and contains(@href, "range=7d")]');
+    $this->drupalGet('/admin/reports/cookieless-stats/path', ['query' => ['key' => '/taxonomy/term/1']]);
+    $this->assertSession()->statusCodeEquals(200);
+    $this->assertSession()->pageTextContains('Listed items');
+    $this->assertSession()->linkExists('Tagged Post');
+    $this->assertSession()->linkNotExists('Untagged Post');
 
     // A category lists the content tagged with it.
     $this->drupalGet('/admin/reports/cookieless-stats/page/term:' . $news->id());
@@ -391,10 +421,6 @@ class DashboardTest extends BrowserTestBase {
 
     $this->drupalLogin($this->drupalCreateUser(['view cookieless stats', 'access content']));
     $this->drupalGet('/admin/reports/cookieless-stats');
-    $top = '//section[h2[text()="Top pages"]]//table';
-    $this->assertSession()->elementExists('xpath', $top . '//th[text()="Filtered"]');
-    $row = $this->assertSession()->elementExists('xpath', $top . '//tr[td[1][contains(., "Crawled Post")]]');
-    $this->assertSame('5', trim($row->findAll('css', 'td')[3]->getText()));
 
     $most = '//section[h2[text()="Most filtered pages"]]//table';
     $rows = $this->getSession()->getPage()->findAll('xpath', $most . '//tbody/tr');
@@ -411,6 +437,57 @@ class DashboardTest extends BrowserTestBase {
     $this->assertSession()->elementTextEquals('xpath', '//div[@class="cls-kpi"][div[@class="cls-kpi__label"][text()="Filtered"]]/div[@class="cls-kpi__value"]', '5');
     $this->assertSession()->pageTextContains('Filtered requests by reason');
     $this->assertSession()->pageTextContains('Bot user agent');
+  }
+
+  /**
+   * Custom extension signals appear in Top URLs and Breakdown with drill-down.
+   */
+  public function testCustomExtensionSignals(): void {
+    $this->hit(['t' => 'forum', 'k' => '12', 'b' => 'forums'], '/forum/12');
+    $this->hit(['t' => 'forum', 'k' => '12', 'b' => 'forums'], '/forum/12', '203.0.113.6');
+    $this->drupalLogin($this->drupalCreateUser(['view cookieless stats']));
+
+    $this->drupalGet('/admin/reports/cookieless-stats');
+    $this->assertSession()->statusCodeEquals(200);
+    $this->assertSession()->elementExists('xpath', '//section[h2[text()="Top URLs"]]//a[text()="/forum/12"]');
+    $this->assertSession()->elementExists('xpath', '//section[h2[text()="Breakdown"]]//a[text()="forum:forums"][contains(@href, "/admin/reports/cookieless-stats/bundle/forum")]');
+
+    $this->drupalGet('/admin/reports/cookieless-stats/bundle/forum:forums');
+    $this->assertSession()->statusCodeEquals(200);
+    $this->assertSession()->pageTextContains('Top URLs');
+    $this->assertSession()->linkExists('/forum/12');
+    $this->assertSession()->linkExists('forum:12');
+  }
+
+  /**
+   * Multi-domain sites show a domain switcher, Domains card, and filter stats.
+   */
+  public function testMultiDomainDashboard(): void {
+    $this->drupalCreateContentType(['type' => 'article', 'name' => 'Article']);
+    $it = $this->drupalCreateNode(['type' => 'article', 'title' => 'Italian Sofa']);
+    $us = $this->drupalCreateNode(['type' => 'article', 'title' => 'US Table']);
+    $this->hit(['t' => 'node', 'k' => (string) $it->id(), 'b' => 'article'], '/sofas', '203.0.113.5', 'calligaris.it');
+    $this->hit(['t' => 'node', 'k' => (string) $it->id(), 'b' => 'article'], '/sofas', '203.0.113.6', 'calligaris.it');
+    $this->hit(['t' => 'node', 'k' => (string) $us->id(), 'b' => 'article'], '/tables', '203.0.113.7', 'calligaris.com');
+
+    $this->drupalLogin($this->drupalCreateUser(['view cookieless stats', 'access content']));
+    $this->drupalGet('/admin/reports/cookieless-stats');
+    $this->assertSession()->statusCodeEquals(200);
+    // Domain switcher and Domains card appear on multi-domain sites.
+    $this->assertSession()->elementExists('css', 'ul.cls-domains');
+    $this->assertSession()->linkExists('All domains');
+    $this->assertSession()->elementExists('xpath', '//section[h2[text()="Domains"]]//a[text()="calligaris.it"]');
+    $this->assertSession()->elementExists('xpath', '//section[h2[text()="Domains"]]//a[text()="calligaris.com"]');
+    $this->assertSession()->elementTextEquals('xpath', '(//div[@class="cls-kpi"])[3]/div[@class="cls-kpi__value"]', '3');
+
+    // Filtering to calligaris.it isolates KPIs, Top URLs, and drill-down links.
+    $this->drupalGet('/admin/reports/cookieless-stats', ['query' => ['domain' => 'calligaris.it']]);
+    $this->assertSession()->statusCodeEquals(200);
+    $this->assertSession()->elementTextEquals('xpath', '(//div[@class="cls-kpi"])[3]/div[@class="cls-kpi__value"]', '2');
+    $this->assertSession()->linkExists('/sofas');
+    $this->assertSession()->linkNotExists('/tables');
+    $this->assertSession()->elementExists('xpath', '//a[text()="/sofas"][contains(@href, "domain=calligaris.it")]');
+    $this->assertSession()->elementNotExists('xpath', '//section[h2[text()="Domains"]]');
   }
 
 }

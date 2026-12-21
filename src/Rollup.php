@@ -93,7 +93,7 @@ class Rollup {
     $this->database->delete('cookieless_stats_daily')->condition('day', $day)->execute();
     foreach (array_chunk($rows, 500) as $chunk) {
       $insert = $this->database->insert('cookieless_stats_daily')
-        ->fields(['day', 'dim', 'dkey', 'pageviews', 'visitors', 'visits', 'entries', 'exits']);
+        ->fields(['day', 'host', 'dim', 'dkey', 'pageviews', 'visitors', 'visits', 'entries', 'exits']);
       foreach ($chunk as $row) {
         $insert->values(['day' => $day] + $row);
       }

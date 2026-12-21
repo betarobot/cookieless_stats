@@ -14,9 +14,12 @@ services:
   cookieless_stats.visit_resolver:
     class: Drupal\cookieless_stats\VisitResolver
     arguments: ['@database', '@config.factory']
+  cookieless_stats.domain_resolver:
+    class: Drupal\cookieless_stats\DomainResolver
+    arguments: ['@entity_type.manager', '@module_handler', '@?domain.negotiator']
   cookieless_stats.tracker:
     class: Drupal\cookieless_stats\Tracker
-    arguments: ['@database', '@config.factory', '@cookieless_stats.visitor_hasher', '@cookieless_stats.page_context', '@cookieless_stats.visit_resolver', '@flood', '@current_user', '@datetime.time', '@path.matcher', '@state', '@?path_alias.manager']
+    arguments: ['@database', '@config.factory', '@cookieless_stats.visitor_hasher', '@cookieless_stats.page_context', '@cookieless_stats.visit_resolver', '@flood', '@current_user', '@datetime.time', '@path.matcher', '@state', '@?path_alias.manager', '@cookieless_stats.domain_resolver']
   cookieless_stats.error_recorder:
     class: Drupal\cookieless_stats\ErrorRecorder
     arguments: ['@state', '@datetime.time']
@@ -51,6 +54,7 @@ services:
   Drupal\cookieless_stats\PageContext: '@cookieless_stats.page_context'
   Drupal\cookieless_stats\PageAttachments: '@cookieless_stats.page_attachments'
   Drupal\cookieless_stats\VisitResolver: '@cookieless_stats.visit_resolver'
+  Drupal\cookieless_stats\DomainResolver: '@cookieless_stats.domain_resolver'
   Drupal\cookieless_stats\Tracker: '@cookieless_stats.tracker'
   Drupal\cookieless_stats\ErrorRecorder: '@cookieless_stats.error_recorder'
   Drupal\cookieless_stats\Aggregator: '@cookieless_stats.aggregator'

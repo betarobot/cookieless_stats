@@ -48,6 +48,7 @@ class Tracker {
     protected PathMatcherInterface $pathMatcher,
     protected StateInterface $state,
     protected ?AliasManagerInterface $aliasManager = NULL,
+    protected ?DomainResolver $domains = NULL,
   ) {}
 
   /**
@@ -103,12 +104,13 @@ class Tracker {
       return FALSE;
     }
 
-    $visitor = $this->accept($request, $config, TRUE, $ctx['t'] . ':' . $ctx['k'], ($data['g'] ?? NULL) === 1);
+    $host = $this->resolveHost($request);
+    $visitor = $this->accept($request, $config, TRUE, $ctx['t'] . ':' . $ctx['k'], ($data['g'] ?? NULL) === 1, $host);
     if ($visitor === NULL) {
       return FALSE;
     }
     if ($file !== NULL) {
-      $this->insertDownload($visitor, $file);
+      $this->insertDownload($visitor, $file, $host);
       return TRUE;
     }
 
@@ -127,13 +129,14 @@ class Tracker {
       [$ref_host, $ref_path] = $this->parseReferrer($r, $request->getHost());
       $device = UserAgent::device($ua);
       $browser = UserAgent::browser($ua);
-      $visit = $this->visitResolver->resolve($visitor, $day, $now, $path, $ref_path, $ref_host, $ctx, $device, $browser);
+      $visit = $this->visitResolver->resolve($visitor, $day, $now, $path, $ref_path, $ref_host, $ctx, $device, $browser, $host);
     }
 
     $this->database->insert('cookieless_stats_hit')->fields([
       'ts' => $now,
       'day' => $day,
       'hour' => $hour,
+      'host' => $host,
       'visitor' => $visitor,
       'vid' => $visit['vid'],
       'path' => $path,
@@ -170,12 +173,22 @@ class Tracker {
    *   TRUE when a row was written.
    */
   public function recordDownload(Request $request, string $key): bool {
-    $visitor = $this->accept($request, $this->configFactory->get('cookieless_stats.settings'), FALSE, '');
+    $host = $this->resolveHost($request);
+    $visitor = $this->accept($request, $this->configFactory->get('cookieless_stats.settings'), FALSE, '', FALSE, $host);
     if ($visitor === NULL) {
       return FALSE;
     }
-    $this->insertDownload($visitor, $key);
+    $this->insertDownload($visitor, $key, $host);
     return TRUE;
+  }
+
+  /**
+   * Resolves the canonical host key for the request.
+   */
+  protected function resolveHost(Request $request): string {
+    return $this->domains
+      ? $this->domains->resolve($request)
+      : DomainResolver::normalizeHost($request->getHost());
   }
 
   /**
@@ -205,17 +218,17 @@ class Tracker {
    *   The visitor hash, '' for a reduced request, or NULL when the request
    *   must not be recorded.
    */
-  protected function accept(Request $request, ImmutableConfig $config, bool $beacon, string $page, bool $client_signal = FALSE): ?string {
+  protected function accept(Request $request, ImmutableConfig $config, bool $beacon, string $page, bool $client_signal = FALSE, string $host = ''): ?string {
     $mode = (string) $config->get('privacy_signals');
     $signal = $client_signal || $request->headers->get('Sec-GPC') === '1' || $request->headers->get('DNT') === '1';
     $reduced = $signal && $mode === 'reduce';
     if ($signal && $mode === 'exclude') {
-      $this->reject($request, $config, $page, 'privacy');
+      $this->reject($request, $config, $page, 'privacy', $host);
       return NULL;
     }
     $reason = RequestCheck::reason($request, (array) $config->get('bot_patterns'), $beacon);
     if ($reason !== NULL) {
-      $this->reject($request, $config, $page, $reason);
+      $this->reject($request, $config, $page, $reason, $host);
       return NULL;
     }
     if (array_intersect($this->currentUser->getRoles(), (array) $config->get('excluded_roles'))) {
@@ -226,14 +239,14 @@ class Tracker {
     $limit = (int) $config->get('flood_limit');
     $window = (int) $config->get('flood_window');
     if (!$reduced && !$this->flood->isAllowed('cookieless_stats.hit', $limit, $window, $visitor)) {
-      $this->reject($request, $config, $page, 'flood');
+      $this->reject($request, $config, $page, 'flood', $host);
       return NULL;
     }
     // Many visitor hashes behind one IP (forged user agents) are limited by a
     // second check. The identifier is a salted hash, never the raw IP.
     $ip = $this->hasher->hashIp($request);
     if (!$this->flood->isAllowed('cookieless_stats.hit_ip', $limit * self::IP_FLOOD_FACTOR, $window, $ip)) {
-      $this->reject($request, $config, $page, 'flood');
+      $this->reject($request, $config, $page, 'flood', $host);
       return NULL;
     }
     if (!$reduced) {
@@ -260,7 +273,7 @@ class Tracker {
    * @param string $reason
    *   One of privacy, ua, headless, headers or flood.
    */
-  protected function reject(Request $request, ImmutableConfig $config, string $page, string $reason): void {
+  protected function reject(Request $request, ImmutableConfig $config, string $page, string $reason, string $host = ''): void {
     $window = (int) $config->get('flood_window');
     $ip = $this->hasher->hashIp($request);
     if (!$this->flood->isAllowed('cookieless_stats.rejected', (int) $config->get('flood_limit') * self::IP_FLOOD_FACTOR, $window, $ip)) {
@@ -269,6 +282,7 @@ class Tracker {
     $this->flood->register('cookieless_stats.rejected', $window, $ip);
     $key = [
       'day' => Range::dayOf($this->time->getRequestTime(), $this->timezone()),
+      'host' => $host,
       'page' => $page,
       'reason' => $reason,
     ];
@@ -301,11 +315,12 @@ class Tracker {
   /**
    * Writes one download row.
    */
-  protected function insertDownload(string $visitor, string $file): void {
+  protected function insertDownload(string $visitor, string $file, string $host = ''): void {
     $now = $this->time->getRequestTime();
     $this->database->insert('cookieless_stats_download')->fields([
       'ts' => $now,
       'day' => Range::dayOf($now, $this->timezone()),
+      'host' => $host,
       'visitor' => $visitor,
       'file' => $file,
     ])->execute();

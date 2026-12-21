@@ -46,23 +46,28 @@ class LabelResolver {
   public const UNLINKED_ROUTES = ['system.401', 'system.403', 'system.404', 'system.4xx'];
 
   /**
-   * Adds "label", "kind" and "url" (Url or NULL) to rows that have a dkey.
+   * Adds "label", "kind", "subtitle" and "url" (Url or NULL) to rows.
    *
    * @param string $dim
    *   The dimension of the rows: page, bundle, path, referrer or other.
    * @param array[] $rows
    *   Rows as returned by Report::top().
+   * @param string[] $path_pages
+   *   Optional map of normalized URL path => recorded page key (from
+   *   Report::pagesForPaths()), used when annotating the path dimension so
+   *   URLs carry their resolved page title and kind (including custom signals,
+   *   error pages and deleted entities).
    *
    * @return array[]
-   *   The rows, with labels. Labels and kinds are plain text; escape on
-   *   output. The kind names what sort of page a row is, such as a content
-   *   type, a vocabulary, "View" or "System", or is '' when unknown.
+   *   The rows, with labels. Labels, kinds and subtitles are plain text;
+   *   escape on output.
    */
-  public function annotate(string $dim, array $rows): array {
-    $labels = $this->resolve($dim, array_column($rows, 'dkey'));
+  public function annotate(string $dim, array $rows, array $path_pages = []): array {
+    $labels = $this->resolve($dim, array_column($rows, 'dkey'), $path_pages);
     foreach ($rows as &$row) {
       $row['label'] = $labels[$row['dkey']]['label'];
       $row['kind'] = $labels[$row['dkey']]['kind'];
+      $row['subtitle'] = $labels[$row['dkey']]['subtitle'] ?? '';
       $row['url'] = $labels[$row['dkey']]['url'];
     }
     return $rows;
@@ -78,14 +83,26 @@ class LabelResolver {
   /**
    * Returns label, kind, url, parent bundle key and detail text for one key.
    *
+   * @param string $dim
+   *   The dimension.
+   * @param string $dkey
+   *   The dimension key.
+   * @param string|null $page_key
+   *   For the path dimension, an optional recorded page key from
+   *   Report::pagesForPaths().
+   *
    * @return array
-   *   Keys: label (string), kind (string), url (Url|null),
-   *   bundle (string|null), detail (string).
+   *   Keys: label (string), kind (string), subtitle (string), url (Url|null),
+   *   bundle (string|null), detail (string), page (string|null),
+   *   page_label (string).
    */
-  public function describe(string $dim, string $dkey): array {
-    $resolved = $this->resolve($dim, [$dkey])[$dkey];
+  public function describe(string $dim, string $dkey, ?string $page_key = NULL): array {
+    $path_pages = ($dim === 'path' && $page_key !== NULL) ? [$dkey => $page_key] : [];
+    $resolved = $this->resolve($dim, [$dkey], $path_pages)[$dkey];
     $bundle = NULL;
     $detail = '';
+    $page = NULL;
+    $page_label = '';
     if ($dim === 'page') {
       [$type, $key] = explode(':', $dkey, 2) + [1 => ''];
       if ($type === 'node' && ctype_digit($key) && $this->entityTypeManager->hasDefinition('node')) {
@@ -120,6 +137,10 @@ class LabelResolver {
         }
       }
       elseif ($type === 'route') {
+        $module = PageContext::routeModule($key);
+        if ($module !== '') {
+          $bundle = 'route:' . $module;
+        }
         $detail = (string) $this->t('Route: @route', ['@route' => $key]);
       }
       else {
@@ -137,8 +158,23 @@ class LabelResolver {
         $detail = (string) $this->t('Referrers beyond the daily top @limit limit.', ['@limit' => Aggregator::DIM_LIMIT]);
       }
     }
-    elseif ($dim === 'path' && $dkey === '(other)') {
-      $detail = (string) $this->t('Paths beyond the daily top @limit limit.', ['@limit' => Aggregator::DIM_LIMIT]);
+    elseif ($dim === 'path') {
+      if ($dkey === '(other)') {
+        $detail = (string) $this->t('Paths beyond the daily top @limit limit.', ['@limit' => Aggregator::DIM_LIMIT]);
+      }
+      else {
+        $resolved_page = $page_key ?? $this->pageKeyForPath($dkey);
+        if ($resolved_page !== NULL) {
+          $page_info = $this->describe('page', $resolved_page);
+          $page = $resolved_page;
+          $page_label = $page_info['label'];
+          $bundle = $page_info['bundle'];
+          if ($resolved['kind'] === '') {
+            $resolved['kind'] = $page_info['kind'];
+          }
+          $detail = $page_info['detail'];
+        }
+      }
     }
     elseif ($dim === 'download') {
       if ($dkey === '(other)') {
@@ -150,7 +186,13 @@ class LabelResolver {
           : (string) $this->t('External file download');
       }
     }
-    return $resolved + ['bundle' => $bundle, 'detail' => $detail];
+    return $resolved + [
+      'subtitle' => '',
+      'bundle' => $bundle,
+      'detail' => $detail,
+      'page' => $page,
+      'page_label' => $page_label,
+    ];
   }
 
   /**
@@ -160,16 +202,43 @@ class LabelResolver {
    *   The dimension.
    * @param string[] $dkeys
    *   The keys.
+   * @param string[] $path_pages
+   *   Optional map of URL path => page key for the path dimension.
    *
    * @return array[]
-   *   For each key: label (string), kind (string) and url (Url or NULL).
+   *   For each key: label (string), kind (string), subtitle (string) and
+   *   url (Url or NULL).
    */
-  protected function resolve(string $dim, array $dkeys): array {
+  protected function resolve(string $dim, array $dkeys, array $path_pages = []): array {
     $dkeys = array_values(array_unique(array_map('strval', $dkeys)));
     $out = [];
+    if ($dim === 'path') {
+      $pages_by_path = [];
+      foreach ($dkeys as $dkey) {
+        if ($dkey === '(other)') {
+          continue;
+        }
+        $page_key = $path_pages[$dkey] ?? $this->pageKeyForPath($dkey);
+        if ($page_key !== NULL && $page_key !== '') {
+          $pages_by_path[$dkey] = $page_key;
+        }
+      }
+      $page_labels = $pages_by_path ? $this->resolve('page', array_values($pages_by_path)) : [];
+      foreach ($dkeys as $dkey) {
+        $base = $this->otherLabel('path', $dkey);
+        $page_key = $pages_by_path[$dkey] ?? NULL;
+        if ($page_key !== NULL && isset($page_labels[$page_key])) {
+          $pl = $page_labels[$page_key];
+          $base['kind'] = $pl['kind'];
+          $base['subtitle'] = ($pl['label'] !== '' && $pl['label'] !== $dkey) ? $pl['label'] : '';
+        }
+        $out[$dkey] = $base + ['subtitle' => ''];
+      }
+      return $this->alter($out, $dim);
+    }
     if (!in_array($dim, ['page', 'bundle'], TRUE)) {
       foreach ($dkeys as $dkey) {
-        $out[$dkey] = $this->otherLabel($dim, $dkey);
+        $out[$dkey] = $this->otherLabel($dim, $dkey) + ['subtitle' => ''];
       }
       return $this->alter($out, $dim);
     }
@@ -209,7 +278,7 @@ class LabelResolver {
     foreach ($parsed as $dkey => [$type, $key]) {
       $out[$dkey] = ($dim === 'bundle'
         ? $this->bundleLabel($type, $key, $entities)
-        : $this->pageLabel($type, $key, $entities)) + ['kind' => ''];
+        : $this->pageLabel($type, $key, $entities)) + ['kind' => '', 'subtitle' => ''];
     }
 
     // A front page served by a view or a route has no title of its own worth
@@ -239,9 +308,11 @@ class LabelResolver {
       $label = $altered[$dkey]['label'] ?? NULL;
       if (is_scalar($label) || $label instanceof \Stringable) {
         $kind = $altered[$dkey]['kind'] ?? '';
+        $subtitle = $altered[$dkey]['subtitle'] ?? ($default['subtitle'] ?? '');
         $out[$dkey] = [
           'label' => (string) $label,
           'kind' => is_scalar($kind) || $kind instanceof \Stringable ? (string) $kind : '',
+          'subtitle' => is_scalar($subtitle) || $subtitle instanceof \Stringable ? (string) $subtitle : '',
           'url' => $altered[$dkey]['url'] ?? NULL,
         ];
       }
@@ -324,11 +395,11 @@ class LabelResolver {
     if (in_array($name, self::UNLINKED_ROUTES, TRUE)) {
       return (string) $this->t('System: @code', ['@code' => substr($name, 7)]);
     }
-    $module = strstr($name, '.', TRUE);
+    $module = PageContext::routeModule($name);
     if ($module === 'system') {
       return (string) $this->t('System');
     }
-    if ($module !== FALSE && $this->moduleHandler->moduleExists($module)) {
+    if ($module !== '' && $this->moduleHandler->moduleExists($module)) {
       return $this->moduleList->getName($module);
     }
     return '';
@@ -350,7 +421,7 @@ class LabelResolver {
 
       case 'path':
         if ($dkey === '(other)') {
-          return ['label' => (string) $this->t('Other paths'), 'kind' => (string) $this->t('Capped'), 'url' => NULL];
+          return ['label' => (string) $this->t('Other URLs'), 'kind' => (string) $this->t('Capped'), 'url' => NULL];
         }
         return ['label' => $dkey, 'kind' => '', 'url' => $this->pathUrl($dkey)];
 
@@ -506,32 +577,56 @@ class LabelResolver {
   }
 
   /**
-   * Resolves a bundle key such as node:article, term:tags or view:blog.
+   * Resolves a bundle key such as node:article, term:tags, view:blog or
+   * route:user.
    */
   protected function bundleLabel(string $type, string $key, array $entities): array {
+    if ($type === 'route') {
+      if ($key === 'system') {
+        return ['label' => (string) $this->t('System'), 'kind' => (string) $this->t('System'), 'url' => NULL];
+      }
+      $label = ($key !== '' && $this->moduleHandler->moduleExists($key))
+        ? $this->moduleList->getName($key)
+        : $key;
+      return ['label' => $label, 'kind' => (string) $this->t('Module'), 'url' => NULL];
+    }
     if (!in_array($type, ['node', 'term', 'view'], TRUE)) {
-      return ['label' => "$type:$key", 'url' => NULL];
+      return ['label' => "$type:$key", 'kind' => '', 'url' => NULL];
     }
     $kind = $type === 'view' ? 'view' : $type . '_bundle';
     $entity = $entities[$kind][$key] ?? NULL;
-    if (!$entity) {
-      return ['label' => (string) $this->t('@type @key (deleted)', ['@type' => $type, '@key' => $key]), 'url' => NULL];
-    }
-    $prefix = match ($type) {
-      'node' => (string) $this->t('Content'),
-      'term' => (string) $this->t('Vocabulary'),
-      default => (string) $this->t('View'),
-    };
     $bundle_kind = match ($type) {
       'node' => (string) $this->t('Content type'),
       'term' => (string) $this->t('Vocabulary'),
       default => (string) $this->t('View'),
     };
-    return ['label' => $prefix . ': ' . $entity->label(), 'kind' => $bundle_kind, 'url' => NULL];
+    if (!$entity) {
+      return ['label' => (string) $this->t('@type @key (deleted)', ['@type' => $type, '@key' => $key]), 'kind' => $bundle_kind, 'url' => NULL];
+    }
+    return ['label' => (string) $entity->label(), 'kind' => $bundle_kind, 'url' => NULL];
   }
 
   /**
-   * Returns the page key of the configured front page, if it is an entity.
+   * Resolves a normalized URL path to its Drupal page key, if currently routed.
+   */
+  protected function pageKeyForPath(string $path): ?string {
+    if ($path === '/') {
+      return $this->frontKey();
+    }
+    if (!str_starts_with($path, '/')) {
+      return NULL;
+    }
+    try {
+      $url = $this->pathValidator->getUrlIfValidWithoutAccessCheck($path);
+    }
+    catch (\Exception) {
+      return NULL;
+    }
+    return $url ? $this->urlToPageKey($url) : NULL;
+  }
+
+  /**
+   * Returns the page key of the configured front page.
    */
   protected function frontKey(): ?string {
     $front = (string) $this->configFactory->get('system.site')->get('page.front');
@@ -539,7 +634,15 @@ class LabelResolver {
       return NULL;
     }
     $url = $this->pathValidator->getUrlIfValidWithoutAccessCheck($front);
-    if (!$url || !$url->isRouted()) {
+    return $url ? $this->urlToPageKey($url) : NULL;
+  }
+
+  /**
+   * Turns a routed Url into its page key (node:N, term:N, view:id:display or
+   * route:name).
+   */
+  protected function urlToPageKey(Url $url): ?string {
+    if (!$url->isRouted()) {
       return NULL;
     }
     $name = $url->getRouteName();

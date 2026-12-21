@@ -43,7 +43,7 @@ class PageContext {
     $route_name = (string) $this->currentRouteMatch->getRouteName();
     $route = $this->currentRouteMatch->getRouteObject();
     $defaults = $route ? $route->getDefaults() : [];
-    $ctx = ['t' => 'route', 'k' => $route_name, 'b' => '', 'f' => 0];
+    $ctx = ['t' => 'route', 'k' => $route_name, 'b' => self::routeModule($route_name), 'f' => 0];
 
     // A view may serve the term route; the term says more than the view.
     if ($route_name === 'entity.taxonomy_term.canonical') {
@@ -76,6 +76,21 @@ class PageContext {
       'f' => $this->pathMatcher->isFrontPage() ? 1 : 0,
     ];
     return $ctx;
+  }
+
+  /**
+   * Extracts the module machine name from a route name, or '' when none fits.
+   *
+   * Entity routes follow entity.<entity_type>.<rel>, so the second segment
+   * identifies the providing module; other routes use the first segment.
+   */
+  public static function routeModule(string $route_name): string {
+    if ($route_name === '' || !str_contains($route_name, '.')) {
+      return '';
+    }
+    $parts = explode('.', $route_name, 3);
+    $module = ($parts[0] === 'entity' && isset($parts[1])) ? $parts[1] : $parts[0];
+    return preg_match('/^[a-z][a-z0-9_]{0,63}$/', $module) ? $module : '';
   }
 
   /**

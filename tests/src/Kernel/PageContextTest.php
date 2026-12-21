@@ -134,18 +134,23 @@ class PageContextTest extends KernelTestBase {
     ];
     foreach ($invalid as $override) {
       $state->set('cookieless_stats_test.context', $override);
-      $this->assertSame(['t' => 'route', 'k' => 'forum.page', 'b' => '', 'f' => 0], $this->context('forum.page')->build(), json_encode($override));
+      $this->assertSame(['t' => 'route', 'k' => 'forum.page', 'b' => 'forum', 'f' => 0], $this->context('forum.page')->build(), json_encode($override));
     }
   }
 
   /**
-   * Tests generic routes and the front page flag.
+   * Tests generic routes, entity routes, and the front page flag.
    */
   public function testRouteAndFront(): void {
     $this->assertSame(
-      ['t' => 'route', 'k' => 'user.login', 'b' => '', 'f' => 0],
+      ['t' => 'route', 'k' => 'user.login', 'b' => 'user', 'f' => 0],
       $this->context('user.login')->build()
     );
+    $this->assertSame(
+      ['t' => 'route', 'k' => 'entity.user.canonical', 'b' => 'user', 'f' => 0],
+      $this->context('entity.user.canonical')->build()
+    );
+    $this->assertSame('', PageContext::routeModule('plain'));
     $this->assertSame(1, $this->context('user.login', [], [], TRUE)->build()['f']);
   }
 

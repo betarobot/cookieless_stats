@@ -4,6 +4,7 @@ namespace Drupal\cookieless_stats\Controller;
 
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\cookieless_stats\ChartBuilder;
+use Drupal\cookieless_stats\DomainResolver;
 use Drupal\cookieless_stats\LabelResolver;
 use Drupal\cookieless_stats\Range;
 use Drupal\cookieless_stats\Report;
@@ -35,9 +36,14 @@ class DashboardController extends ControllerBase {
   public const LISTING_LIMIT = 500;
 
   /**
-   * Range parameters of the current request, kept on drill-down links.
+   * Range and domain parameters of the current request, kept on links.
    */
   protected array $rangeQuery = [];
+
+  /**
+   * Active canonical host filter, or NULL for all domains.
+   */
+  protected ?string $activeHost = NULL;
 
   /**
    * Constructs a DashboardController.
@@ -50,6 +56,7 @@ class DashboardController extends ControllerBase {
     protected TimeInterface $time,
     ConfigFactoryInterface $configFactory,
     protected Connection $database,
+    protected DomainResolver $domains,
   ) {
     $this->configFactory = $configFactory;
   }
@@ -59,18 +66,37 @@ class DashboardController extends ControllerBase {
    */
   public function overview(Request $request): array {
     $range = $this->prepare($request);
-    $totals = $this->report->totals($range);
+    $host = $this->activeHost;
+    $totals = $this->report->totals($range, 'total', '', $host);
 
     $sections = [$this->trafficSection($range)];
-    $top = $this->report->top($range, 'page');
-    $sections[] = $this->tableSection($this->t('Top pages'), 'page', $top, 'pageviews', $this->report->filtered($range, array_column($top, 'dkey')));
-    $sections[] = $this->filteredSection($range);
-    $sections[] = $this->tableSection($this->t('Landing pages'), 'page', $this->report->landings($range), 'entries');
-    $sections[] = $this->tableSection($this->t('Exit pages'), 'page', $this->report->exits($range), 'exits');
-    $sections[] = $this->tableSection($this->t('Top referrers'), 'referrer', $this->report->top($range, 'referrer'), 'visits');
-    $sections[] = $this->downloadSection($this->report->top($range, 'download', 20));
-    $sections[] = $this->contentSection($this->report->top($range, 'bundle', 20));
-    $devices = $this->labels->annotate('device', $this->report->top($range, 'device'));
+    $top_urls = $this->report->top($range, 'path', 10, 'pageviews', NULL, NULL, $host);
+    $landing_urls = $this->report->landings($range, NULL, NULL, 'path', $host);
+    $exit_urls = $this->report->exits($range, NULL, 'path', $host);
+    $path_pages = $this->report->pagesForPaths($range, array_merge(
+      array_column($top_urls, 'dkey'),
+      array_column($landing_urls, 'dkey'),
+      array_column($exit_urls, 'dkey'),
+    ), $host);
+
+    $sections[] = $this->tableSection($this->t('Top URLs'), 'path', $top_urls, 'pageviews', $path_pages);
+    $breakdown = $this->tableSection($this->t('Breakdown'), 'bundle', $this->report->top($range, 'bundle', 20, 'pageviews', NULL, NULL, $host), 'pageviews');
+    $breakdown['help'] = $this->t('Traffic by content type, view, vocabulary, module, and custom page types.');
+    $sections[] = $breakdown;
+    if ($host === NULL) {
+      $domain_rows = array_values(array_filter(
+        $this->report->domains($range),
+        fn(array $row) => $row['dkey'] !== '',
+      ));
+      if (count($domain_rows) > 1) {
+        $sections[] = $this->domainsSection($domain_rows);
+      }
+    }
+    $sections[] = $this->tableSection($this->t('Landing URLs'), 'path', $landing_urls, 'entries', $path_pages);
+    $sections[] = $this->tableSection($this->t('Exit URLs'), 'path', $exit_urls, 'exits', $path_pages);
+    $sections[] = $this->tableSection($this->t('Top referrers'), 'referrer', $this->report->top($range, 'referrer', 10, 'visits', NULL, NULL, $host), 'visits');
+    $sections[] = $this->downloadSection($this->report->top($range, 'download', 20, 'pageviews', NULL, NULL, $host));
+    $devices = $this->labels->annotate('device', $this->report->top($range, 'device', 10, 'visits', NULL, NULL, $host));
     foreach ($devices as &$row) {
       $row['url'] = $this->detailUrl('device', $row['dkey']);
     }
@@ -79,7 +105,7 @@ class DashboardController extends ControllerBase {
       'title' => $this->t('Devices'),
       'content' => $this->chart->hbar($devices, 'label', 'visits', (string) $this->t('Devices')),
     ];
-    $browsers = $this->labels->annotate('browser', $this->report->top($range, 'browser'));
+    $browsers = $this->labels->annotate('browser', $this->report->top($range, 'browser', 10, 'visits', NULL, NULL, $host));
     foreach ($browsers as &$row) {
       $row['url'] = $this->detailUrl('browser', $row['dkey']);
     }
@@ -88,12 +114,13 @@ class DashboardController extends ControllerBase {
       'title' => $this->t('Browsers'),
       'content' => $this->chart->hbar($browsers, 'label', 'visits', (string) $this->t('Browsers')),
     ];
+    $sections[] = $this->filteredSection($range);
     $sections[] = [
       'title' => $this->t('Pageviews by weekday and hour'),
-      'content' => $this->chart->heatmap($this->report->heatmap($range), (string) $this->t('Pageviews by weekday and hour')),
+      'content' => $this->chart->heatmap($this->report->heatmap($range, $host), (string) $this->t('Pageviews by weekday and hour')),
     ];
 
-    return $this->build($range, $this->report->kpis($range, 'total', '', $totals), $totals, $sections, 'cookieless_stats.dashboard', []);
+    return $this->build($range, $this->report->kpis($range, 'total', '', $totals, $host), $totals, $sections, 'cookieless_stats.dashboard', []);
   }
 
   /**
@@ -130,13 +157,18 @@ class DashboardController extends ControllerBase {
   }
 
   /**
-   * Resolves the range and rolls up pending days before the first read.
+   * Resolves the range, domain filter and rolls up pending days before reading.
    */
   protected function prepare(Request $request): Range {
     if ($this->rollup->pendingDays()) {
       $this->rollup->run(5);
     }
+    $domain = DomainResolver::normalizeHost((string) $request->query->get('domain', ''));
+    $this->activeHost = $domain !== '' ? $domain : NULL;
     $this->rangeQuery = array_intersect_key($request->query->all(), array_flip(['range', 'from', 'to']));
+    if ($this->activeHost !== NULL) {
+      $this->rangeQuery['domain'] = $this->activeHost;
+    }
     $tz = (string) $this->config('system.date')->get('timezone.default') ?: 'UTC';
     return Range::fromQuery($request->query->all(), $this->time->getRequestTime(), $tz);
   }
@@ -145,7 +177,8 @@ class DashboardController extends ControllerBase {
    * Builds a filtered report.
    */
   protected function detailBuild(Range $range, string $dim, string $dkey, string $route, array $params, array $extra_query = []): array {
-    $totals = $this->report->totals($range, $dim, $dkey);
+    $host = $this->activeHost;
+    $totals = $this->report->totals($range, $dim, $dkey, $host);
     $sections = [$this->trafficSection($range, $dim, $dkey)];
 
     if (in_array($dim, ['page', 'bundle', 'path'], TRUE)) {
@@ -159,57 +192,86 @@ class DashboardController extends ControllerBase {
       ];
     }
 
-    // Page keys of a view start with its id. Node and term pages carry no
-    // bundle, so their keys are looked up from the bundle's entities.
+    // Page keys of views, modules and custom page types match by prefix;
+    // node and term pages carry no bundle in their key and are looked up from
+    // the bundle's entities.
     $keys = NULL;
     $prefix = NULL;
-    if ($dim === 'bundle' && str_starts_with($dkey, 'view:')) {
-      $prefix = $dkey . ':';
-    }
-    elseif ($dim === 'bundle') {
-      $keys = $this->bundlePageKeys($dkey);
+    $path_page = NULL;
+    if ($dim === 'bundle') {
+      [$btype, $bkey] = explode(':', $dkey, 2) + [1 => ''];
+      if ($btype === 'view' && $bkey !== '') {
+        $prefix = $dkey . ':';
+      }
+      elseif ($btype === 'route' && $bkey !== '') {
+        $prefix = 'route:' . $bkey . '.';
+      }
+      elseif (in_array($btype, ['node', 'term'], TRUE)) {
+        $keys = $this->bundlePageKeys($dkey);
+      }
+      elseif ($btype !== '') {
+        $prefix = $btype . ':';
+      }
     }
     elseif ($dim === 'page') {
       $path_rows = $this->pagePaths($range, $dkey);
       if ($path_rows) {
-        $section = $this->tableSection($this->t('Paths'), 'path', $path_rows, 'pageviews');
+        $section = $this->tableSection($this->t('Paths'), 'path', $path_rows, 'pageviews', array_fill_keys(array_column($path_rows, 'dkey'), $dkey));
         $section['help'] = $this->t('URL paths that reached this page.');
         $sections[] = $section;
       }
       // A category or a view listing: break it down by the items it lists.
       $items = $this->listingPageKeys($dkey);
       if ($items !== NULL) {
-        $section = $this->tableSection($this->t('Listed items'), 'page', $this->report->top($range, 'page', 20, 'pageviews', NULL, $items), 'pageviews');
+        $section = $this->tableSection($this->t('Listed items'), 'page', $this->report->top($range, 'page', 20, 'pageviews', NULL, $items, $host), 'pageviews');
         $section['help'] = $this->t('Pages of the items this page lists, such as the posts in a category.');
         $sections[] = $section;
       }
     }
+    elseif ($dim === 'path' && $dkey !== '(other)') {
+      $path_page = $this->report->pagesForPaths($range, [$dkey], $host)[$dkey] ?? NULL;
+      if ($path_page !== NULL) {
+        $items = $this->listingPageKeys($path_page);
+        if ($items !== NULL) {
+          $section = $this->tableSection($this->t('Listed items'), 'page', $this->report->top($range, 'page', 20, 'pageviews', NULL, $items, $host), 'pageviews');
+          $section['help'] = $this->t('Pages of the items this page lists, such as the posts in a category.');
+          $sections[] = $section;
+        }
+      }
+    }
+    if ($prefix !== NULL) {
+      $bundle_urls = $this->report->pathsForPagePrefix($range, $prefix, 20, $host);
+      if ($bundle_urls) {
+        $bundle_url_pages = $this->report->pagesForPaths($range, array_column($bundle_urls, 'dkey'), $host);
+        $sections[] = $this->tableSection($this->t('Top URLs'), 'path', $bundle_urls, 'pageviews', $bundle_url_pages);
+      }
+    }
     if ($prefix !== NULL || $keys !== NULL) {
-      $sections[] = $this->tableSection($this->t('Top pages'), 'page', $this->report->top($range, 'page', 10, 'pageviews', $prefix, $keys), 'pageviews');
-      $sections[] = $this->tableSection($this->t('Landing pages'), 'page', $this->report->landings($range, $prefix, $keys), 'entries');
+      $sections[] = $this->tableSection($this->t('Top pages'), 'page', $this->report->top($range, 'page', 10, 'pageviews', $prefix, $keys, $host), 'pageviews');
+      $sections[] = $this->tableSection($this->t('Landing pages'), 'page', $this->report->landings($range, $prefix, $keys, 'page', $host), 'entries');
     }
     // A vocabulary also rolls up the content tagged with any of its terms.
     if ($dim === 'bundle' && str_starts_with($dkey, 'term:') && $keys) {
       $tagged = $this->taggedPageKeys(array_map(fn($k) => (int) substr($k, 5), $keys));
       if ($tagged !== NULL) {
-        $section = $this->tableSection($this->t('Tagged content'), 'page', $this->report->top($range, 'page', 20, 'pageviews', NULL, $tagged), 'pageviews');
+        $section = $this->tableSection($this->t('Tagged content'), 'page', $this->report->top($range, 'page', 20, 'pageviews', NULL, $tagged, $host), 'pageviews');
         $section['help'] = $this->t('Pages of the content tagged with any term of this vocabulary.');
         $sections[] = $section;
       }
     }
-    $filtered = $dim === 'page' ? ($this->report->filtered($range, [$dkey])[$dkey] ?? 0) : NULL;
+    $filtered = $dim === 'page' ? ($this->report->filtered($range, [$dkey], 0, $host)[$dkey] ?? 0) : NULL;
     if ($filtered) {
-      $sections[] = $this->filteredReasonsSection($this->report->filteredByReason($range, $dkey));
+      $sections[] = $this->filteredReasonsSection($this->report->filteredByReason($range, $dkey, $host));
     }
     return $this->build(
       $range,
-      $this->report->kpis($range, $dim, $dkey, $totals),
+      $this->report->kpis($range, $dim, $dkey, $totals, $host),
       $totals,
       $sections,
       $route,
       $params,
       $filtered,
-      $this->detailContext($dim, $dkey),
+      $this->detailContext($dim, $dkey, $path_page),
       $extra_query,
       $dim === 'download',
     );
@@ -220,7 +282,7 @@ class DashboardController extends ControllerBase {
    */
   protected function pagePaths(Range $range, string $dkey): array {
     $prefix = $dkey . '|';
-    $rows = $this->report->top($range, 'page_path', 20, 'pageviews', $prefix);
+    $rows = $this->report->top($range, 'page_path', 20, 'pageviews', $prefix, NULL, $this->activeHost);
     $len = strlen($prefix);
     foreach ($rows as &$row) {
       $row['dkey'] = substr($row['dkey'], $len);
@@ -232,8 +294,8 @@ class DashboardController extends ControllerBase {
   /**
    * Builds the context bar shown at the top of a detail page.
    */
-  protected function detailContext(string $dim, string $dkey): array {
-    $info = $this->labels->describe($dim, $dkey);
+  protected function detailContext(string $dim, string $dkey, ?string $path_page = NULL): array {
+    $info = $this->labels->describe($dim, $dkey, $path_page);
     $items = [
       'back' => [
         '#type' => 'link',
@@ -247,6 +309,14 @@ class DashboardController extends ControllerBase {
         '#type' => 'inline_template',
         '#template' => '<span class="cls-kind">{{ kind }}</span>',
         '#context' => ['kind' => $info['kind']],
+      ];
+    }
+    if (!empty($info['page']) && $info['page_label'] !== '') {
+      $items['page'] = [
+        '#type' => 'link',
+        '#title' => $info['page_label'],
+        '#url' => $this->detailUrl('page', $info['page']),
+        '#attributes' => ['class' => ['cls-context__link']],
       ];
     }
     if ($info['detail'] !== '') {
@@ -425,7 +495,7 @@ class DashboardController extends ControllerBase {
    * Builds the line chart section.
    */
   protected function trafficSection(Range $range, string $dim = 'total', string $dkey = ''): array {
-    $series = $this->report->series($range, $dim, $dkey);
+    $series = $this->report->series($range, $dim, $dkey, $this->activeHost);
     $visitors = (string) $this->t('Visitors');
     $second = $dim === 'download' ? (string) $this->t('Downloads') : (string) $this->t('Pageviews');
     $chart_title = $dim === 'download'
@@ -442,7 +512,10 @@ class DashboardController extends ControllerBase {
   }
 
   /**
-   * Builds a titled table of top rows with inline bars.
+   * Builds a titled table of top rows with normalized columns and inline bars.
+   *
+   * Every traffic table shares the same structure: item + primary metric +
+   * visits + visitors + inline bar.
    *
    * @param string $title
    *   The section title.
@@ -451,34 +524,36 @@ class DashboardController extends ControllerBase {
    * @param array[] $rows
    *   Rows as returned by Report::top().
    * @param string $metric
-   *   The metric that is shown as the bar.
-   * @param int[]|null $filtered
-   *   Filtered bot requests keyed by dkey, as Report::filtered() returns
-   *   them, to show as a column; NULL for no column.
+   *   The metric that is shown as the bar (pageviews, visits, entries, exits).
+   * @param string[] $path_pages
+   *   Optional map of path => page key for resolving path titles and kinds.
    */
-  protected function tableSection($title, string $dim, array $rows, string $metric, ?array $filtered = NULL): array {
-    $rows = $this->labels->annotate($dim, $rows);
+  protected function tableSection($title, string $dim, array $rows, string $metric, array $path_pages = []): array {
+    $rows = $this->labels->annotate($dim, $rows, $path_pages);
     $max = max(array_merge([0], array_column($rows, $metric)));
+    $primary = in_array($metric, ['entries', 'exits'], TRUE) ? $metric : 'pageviews';
     $table_rows = [];
     foreach ($rows as $row) {
-      $cells = [$this->labelCell($row, $dim), $row['pageviews'], $row['visitors']];
-      if ($filtered !== NULL) {
-        $cells[] = $filtered[$row['dkey']] ?? 0;
-      }
-      if ($metric !== 'pageviews') {
-        $cells[] = $row[$metric];
-      }
-      $cells[] = $this->barCell($row[$metric], $max);
-      $table_rows[] = $cells;
+      $table_rows[] = [
+        $this->labelCell($row, $dim),
+        $row[$primary],
+        $row['visits'],
+        $row['visitors'],
+        $this->barCell($row[$metric], $max),
+      ];
     }
-    $header = [$this->t('Name'), $this->viewsHeader(), $this->t('Visitors')];
-    if ($filtered !== NULL) {
-      $header[] = $this->filteredHeader();
-    }
-    if ($metric !== 'pageviews') {
-      $header[] = $this->metricTitle($metric);
-    }
-    $header[] = '';
+    $first = match ($dim) {
+      'path' => $this->t('URL'),
+      'referrer' => $this->t('Referrer'),
+      default => $this->t('Name'),
+    };
+    $header = [
+      $first,
+      $primary === 'pageviews' ? $this->viewsHeader() : $this->metricTitle($primary),
+      $this->t('Visits'),
+      $this->t('Visitors'),
+      '',
+    ];
     return [
       'title' => $title,
       'content' => [
@@ -491,11 +566,55 @@ class DashboardController extends ControllerBase {
   }
 
   /**
+   * Builds the table of domains on multi-domain sites.
+   */
+  protected function domainsSection(array $rows): array {
+    $max = max(array_merge([0], array_column($rows, 'pageviews')));
+    $range_only = array_diff_key($this->rangeQuery, ['domain' => TRUE]);
+    $table_rows = [];
+    foreach ($rows as $row) {
+      $host = $row['dkey'];
+      $label = $this->domains->label($host);
+      $cell = [
+        'link' => [
+          '#type' => 'link',
+          '#title' => $label,
+          '#url' => Url::fromRoute('cookieless_stats.dashboard', [], ['query' => $range_only + ['domain' => $host]]),
+        ],
+      ];
+      if ($label !== $host) {
+        $cell['sub'] = [
+          '#type' => 'inline_template',
+          '#template' => '<span class="cls-sub">{{ host }}</span>',
+          '#context' => ['host' => $host],
+        ];
+      }
+      $table_rows[] = [
+        ['data' => $cell],
+        $row['pageviews'],
+        $row['visits'],
+        $row['visitors'],
+        $this->barCell($row['pageviews'], $max),
+      ];
+    }
+    return [
+      'title' => $this->t('Domains'),
+      'content' => [
+        '#type' => 'table',
+        '#header' => [$this->t('Domain'), $this->viewsHeader(), $this->t('Visits'), $this->t('Visitors'), ''],
+        '#rows' => $table_rows,
+        '#empty' => $this->t('No data'),
+      ],
+    ];
+  }
+
+  /**
    * Builds the table of pages with the most filtered bot requests.
    */
   protected function filteredSection(Range $range): array {
-    $filtered = $this->report->filtered($range, NULL, 10);
-    $views = array_column($this->report->top($range, 'page', count($filtered), 'pageviews', NULL, array_keys($filtered)), 'pageviews', 'dkey');
+    $host = $this->activeHost;
+    $filtered = $this->report->filtered($range, NULL, 10, $host);
+    $views = array_column($this->report->top($range, 'page', count($filtered), 'pageviews', NULL, array_keys($filtered), $host), 'pageviews', 'dkey');
     $rows = [];
     foreach ($filtered as $dkey => $count) {
       $rows[] = ['dkey' => (string) $dkey, 'filtered' => $count, 'pageviews' => (int) ($views[$dkey] ?? 0)];
@@ -561,32 +680,6 @@ class DashboardController extends ControllerBase {
   }
 
   /**
-   * Builds the content breakdown with links to the drill-down.
-   */
-  protected function contentSection(array $rows): array {
-    $rows = $this->labels->annotate('bundle', $rows);
-    $table_rows = [];
-    foreach ($rows as $row) {
-      $url = $this->detailUrl('bundle', $row['dkey']);
-      $table_rows[] = [
-        ['data' => ['#type' => 'link', '#title' => $row['label'], '#url' => $url]],
-        $row['pageviews'],
-        $row['visitors'],
-        $row['entries'],
-      ];
-    }
-    return [
-      'title' => $this->t('Content'),
-      'content' => [
-        '#type' => 'table',
-        '#header' => [$this->t('Name'), $this->viewsHeader(), $this->t('Visitors'), $this->t('Landings')],
-        '#rows' => $table_rows,
-        '#empty' => $this->t('No data'),
-      ],
-    ];
-  }
-
-  /**
    * Returns the short pageviews column header, with the full name on hover.
    */
   protected function viewsHeader(): array {
@@ -634,6 +727,13 @@ class DashboardController extends ControllerBase {
           '#type' => 'inline_template',
           '#template' => ' <span class="cls-kind">{{ kind }}</span>',
           '#context' => ['kind' => $row['kind']],
+        ];
+      }
+      if (($row['subtitle'] ?? '') !== '') {
+        $data['subtitle'] = [
+          '#type' => 'inline_template',
+          '#template' => '<span class="cls-sub">{{ subtitle }}</span>',
+          '#context' => ['subtitle' => $row['subtitle']],
         ];
       }
       return ['data' => $data];
@@ -721,18 +821,19 @@ class DashboardController extends ControllerBase {
   }
 
   /**
-   * Builds the range picker: preset links and a from/to GET form.
+   * Builds the range picker, custom date form, and multi-domain switcher.
    */
   protected function picker(Range $range, string $route, array $params, array $extra_query = []): array {
+    $domain_query = $this->activeHost !== NULL ? ['domain' => $this->activeHost] : [];
     $links = [];
     foreach (array_keys(Range::PRESETS) as $preset) {
       $links[] = [
         '#type' => 'link',
         '#title' => $preset,
-        '#url' => Url::fromRoute($route, $params, ['query' => $extra_query + ['range' => $preset]]),
+        '#url' => Url::fromRoute($route, $params, ['query' => $extra_query + $domain_query + ['range' => $preset]]),
       ];
     }
-    return [
+    $picker = [
       '#type' => 'container',
       '#attributes' => ['class' => ['cls-picker']],
       'presets' => ['#theme' => 'item_list', '#items' => $links],
@@ -741,7 +842,7 @@ class DashboardController extends ControllerBase {
         '#template' => '<form method="get" action="{{ action }}">{% for name, value in extra %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}<label>{{ from_label }} <input type="date" name="from" value="{{ from }}" required></label> <label>{{ to_label }} <input type="date" name="to" value="{{ to }}" required></label> <input type="submit" class="button button--small" value="{{ apply }}"></form>',
         '#context' => [
           'action' => Url::fromRoute($route, $params)->toString(TRUE)->getGeneratedUrl(),
-          'extra' => $extra_query,
+          'extra' => $extra_query + $domain_query,
           'from_label' => $this->t('From'),
           'to_label' => $this->t('To'),
           'apply' => $this->t('Apply'),
@@ -749,6 +850,55 @@ class DashboardController extends ControllerBase {
           'to' => $this->isoDate($range->to),
         ],
       ],
+    ];
+    $domains = $this->domainSwitcher($range, $route, $params, $extra_query);
+    if ($domains) {
+      $picker['domains'] = $domains;
+    }
+    return $picker;
+  }
+
+  /**
+   * Builds the domain switcher when multiple domains exist or one is active.
+   */
+  protected function domainSwitcher(Range $range, string $route, array $params, array $extra_query): array {
+    $options = $this->domains->configuredDomains();
+    foreach ($this->report->domains($range) as $row) {
+      if ($row['dkey'] !== '' && !isset($options[$row['dkey']])) {
+        $options[$row['dkey']] = $this->domains->label($row['dkey']);
+      }
+    }
+    if ($this->activeHost !== NULL && !isset($options[$this->activeHost])) {
+      $options[$this->activeHost] = $this->domains->label($this->activeHost);
+    }
+    if (count($options) < 2 && $this->activeHost === NULL) {
+      return [];
+    }
+    $range_only = array_diff_key($this->rangeQuery, ['domain' => TRUE]);
+    $items = [
+      [
+        '#type' => 'link',
+        '#title' => $this->t('All domains'),
+        '#url' => Url::fromRoute($route, $params, ['query' => $extra_query + $range_only]),
+        '#attributes' => $this->activeHost === NULL ? ['class' => ['is-active']] : [],
+      ],
+    ];
+    foreach ($options as $host => $label) {
+      $attrs = $this->activeHost === $host ? ['class' => ['is-active']] : [];
+      if ($label !== $host) {
+        $attrs['title'] = $host;
+      }
+      $items[] = [
+        '#type' => 'link',
+        '#title' => $label,
+        '#url' => Url::fromRoute($route, $params, ['query' => $extra_query + $range_only + ['domain' => $host]]),
+        '#attributes' => $attrs,
+      ];
+    }
+    return [
+      '#theme' => 'item_list',
+      '#items' => $items,
+      '#attributes' => ['class' => ['cls-domains']],
     ];
   }
 

@@ -381,6 +381,28 @@ class ReportTest extends KernelTestBase {
     $this->assertSame([], $this->report()->filtered($range, []));
   }
 
+  /**
+   * URL path helpers resolve recorded page keys and aggregate prefix paths.
+   */
+  public function testPathHelpers(): void {
+    $this->daily(20260306, 'page_path', 'route:system.404|/missing', 5, 2, 2, 2, 2);
+    $this->daily(20260306, 'page_path', 'view:blog:page_1|/blog', 4, 2, 2, 2, 0);
+    $this->daily(20260306, 'page_path', 'view:blog:page_2|/blog/archive', 2, 1, 1, 0, 1);
+    $this->rawHit(self::TODAY, 14, str_repeat('a', 32), 1, '/blog', 'view', 'blog:page_1');
+    $range = new Range(20260306, self::TODAY);
+
+    $pages = $this->report()->pagesForPaths($range, ['/missing', '/blog', '/unseen', '(other)']);
+    $this->assertSame([
+      '/missing' => 'route:system.404',
+      '/blog' => 'view:blog:page_1',
+    ], $pages);
+
+    $urls = $this->report()->pathsForPagePrefix($range, 'view:blog:');
+    $this->assertSame(['/blog', '/blog/archive'], array_column($urls, 'dkey'));
+    $this->assertSame(5, $urls[0]['pageviews']);
+    $this->assertSame(2, $urls[1]['pageviews']);
+  }
+
 }
 
 /**

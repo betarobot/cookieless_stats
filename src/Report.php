@@ -63,9 +63,9 @@ class Report {
   /**
    * Returns the summed metrics of a dimension key over a range.
    */
-  public function totals(Range $r, string $dim = 'total', string $dkey = ''): array {
+  public function totals(Range $r, string $dim = 'total', string $dkey = '', ?string $host = NULL): array {
     $totals = array_fill_keys(self::METRICS, 0);
-    foreach ($this->dayRows($r, $dim, $dkey) as $row) {
+    foreach ($this->dayRows($r, $dim, $dkey, $host) as $row) {
       foreach (self::METRICS as $metric) {
         $totals[$metric] += $row[$metric];
       }
@@ -85,14 +85,16 @@ class Report {
    * @param array|null $totals
    *   The already computed totals() of the same range, dimension and key, to
    *   avoid computing them twice.
+   * @param string|null $host
+   *   Optional canonical host filter; NULL for all domains.
    *
    * @return array[]
    *   For visitors, visits, pageviews and pages_per_visit: value and change,
    *   where change is a percentage or NULL when the previous value is 0.
    */
-  public function kpis(Range $r, string $dim = 'total', string $dkey = '', ?array $totals = NULL): array {
-    $current = $this->kpiValues($totals ?? $this->totals($r, $dim, $dkey));
-    $previous = $this->kpiValues($this->totals($r->previous(), $dim, $dkey));
+  public function kpis(Range $r, string $dim = 'total', string $dkey = '', ?array $totals = NULL, ?string $host = NULL): array {
+    $current = $this->kpiValues($totals ?? $this->totals($r, $dim, $dkey, $host));
+    $previous = $this->kpiValues($this->totals($r->previous(), $dim, $dkey, $host));
     $kpis = [];
     foreach ($current as $key => $value) {
       $before = $previous[$key];
@@ -110,13 +112,13 @@ class Report {
    * @return array
    *   Keys labels (string[]), visitors (int[]) and pageviews (int[]).
    */
-  public function series(Range $r, string $dim = 'total', string $dkey = ''): array {
+  public function series(Range $r, string $dim = 'total', string $dkey = '', ?string $host = NULL): array {
     $weekly = $r->length() > self::WEEKLY_THRESHOLD;
     $buckets = [];
     foreach ($r->days() as $day) {
       $buckets[$this->label($day, $weekly)] = ['visitors' => 0, 'pageviews' => 0];
     }
-    foreach ($this->dayRows($r, $dim, $dkey) as $row) {
+    foreach ($this->dayRows($r, $dim, $dkey, $host) as $row) {
       $label = $this->label($row['day'], $weekly);
       $buckets[$label]['visitors'] += $row['visitors'];
       $buckets[$label]['pageviews'] += $row['pageviews'];
@@ -143,11 +145,13 @@ class Report {
    *   A dkey prefix to match, or NULL.
    * @param string[]|null $keys
    *   When given, only these exact keys are included.
+   * @param string|null $host
+   *   Optional canonical host filter; NULL for all domains.
    *
    * @return array[]
    *   Rows with dkey and every metric, sorted descending by the metric.
    */
-  public function top(Range $r, string $dim, int $limit = 10, string $metric = 'pageviews', ?string $prefix = NULL, ?array $keys = NULL): array {
+  public function top(Range $r, string $dim, int $limit = 10, string $metric = 'pageviews', ?string $prefix = NULL, ?array $keys = NULL, ?string $host = NULL): array {
     if (!in_array($metric, self::METRICS, TRUE)) {
       $metric = 'pageviews';
     }
@@ -165,7 +169,7 @@ class Report {
     // stays below database limits. The chunks hold distinct keys, so their
     // grouped sums never overlap.
     foreach ($keys === NULL ? [NULL] : array_chunk($keys, self::KEY_CHUNK) as $chunk) {
-      $query = $this->storedQuery($r, $dim, $prefix, $live);
+      $query = $this->storedQuery($r, $dim, $prefix, $live, $host);
       if ($chunk !== NULL) {
         $query->condition('d.dkey', $chunk, 'IN');
       }
@@ -180,6 +184,9 @@ class Report {
     }
     foreach ($live as $day) {
       foreach ($this->liveRows($day)[$dim] ?? [] as $row) {
+        if ($host !== NULL && ($row['host'] ?? '') !== $host) {
+          continue;
+        }
         $dkey = (string) $row['dkey'];
         if ($prefix !== NULL && $prefix !== '' && !str_starts_with($dkey, $prefix)) {
           continue;
@@ -207,6 +214,43 @@ class Report {
   }
 
   /**
+   * Returns traffic totals per recorded domain over a range.
+   *
+   * @return array[]
+   *   Rows with dkey (normalized host) and every metric, highest pageviews
+   *   first.
+   */
+  public function domains(Range $r): array {
+    $live = $this->liveDays($r);
+    $sums = [];
+    $query = $this->storedQuery($r, 'total', NULL, $live);
+    $query->addField('d', 'host');
+    foreach (self::METRICS as $name) {
+      $query->addExpression('SUM(d.' . $name . ')', $name);
+    }
+    $query->groupBy('d.host');
+    foreach ($query->execute() as $row) {
+      $h = (string) $row->host;
+      $sums[$h] = ['dkey' => $h];
+      foreach (self::METRICS as $name) {
+        $sums[$h][$name] = (int) $row->$name;
+      }
+    }
+    foreach ($live as $day) {
+      foreach ($this->liveRows($day)['total'] ?? [] as $row) {
+        $h = (string) ($row['host'] ?? '');
+        $sums[$h] ??= ['dkey' => $h] + array_fill_keys(self::METRICS, 0);
+        foreach (self::METRICS as $name) {
+          $sums[$h][$name] += (int) $row[$name];
+        }
+      }
+    }
+    $rows = array_values($sums);
+    usort($rows, fn(array $a, array $b) => [$b['pageviews'], $a['dkey']] <=> [$a['pageviews'], $b['dkey']]);
+    return $rows;
+  }
+
+  /**
    * Returns filtered bot requests per page.
    *
    * @param \Drupal\cookieless_stats\Range $r
@@ -215,12 +259,14 @@ class Report {
    *   When given, only these page keys.
    * @param int $limit
    *   The most pages to return; 0 for all.
+   * @param string|null $host
+   *   Optional canonical host filter; NULL for all domains.
    *
    * @return int[]
    *   Counts keyed by page key, highest first, then by key. Requests on the
    *   download route have no page and are left out.
    */
-  public function filtered(Range $r, ?array $pages = NULL, int $limit = 0): array {
+  public function filtered(Range $r, ?array $pages = NULL, int $limit = 0, ?string $host = NULL): array {
     if ($pages === []) {
       return [];
     }
@@ -230,6 +276,9 @@ class Report {
         ->condition('r.day', [$r->from, $r->to], 'BETWEEN')
         ->condition('r.reason', self::BOT_REASONS, 'IN')
         ->condition('r.page', '', '<>');
+      if ($host !== NULL) {
+        $query->condition('r.host', $host);
+      }
       if ($chunk !== NULL) {
         $query->condition('r.page', $chunk, 'IN');
       }
@@ -250,11 +299,14 @@ class Report {
    * @return int[]
    *   Counts keyed by reason, highest first, then by reason name.
    */
-  public function filteredByReason(Range $r, string $page): array {
+  public function filteredByReason(Range $r, string $page, ?string $host = NULL): array {
     $query = $this->database->select('cookieless_stats_rejected', 'r')
       ->condition('r.day', [$r->from, $r->to], 'BETWEEN')
       ->condition('r.reason', self::BOT_REASONS, 'IN')
       ->condition('r.page', $page);
+    if ($host !== NULL) {
+      $query->condition('r.host', $host);
+    }
     $query->addField('r', 'reason');
     $query->addExpression('SUM([r].[count])', 'total');
     $query->groupBy('r.reason');
@@ -267,17 +319,121 @@ class Report {
   }
 
   /**
-   * Returns the top landing pages.
+   * Returns the top landing pages or URLs.
    */
-  public function landings(Range $r, ?string $prefix = NULL, ?array $keys = NULL): array {
-    return $this->top($r, 'page', 10, 'entries', $prefix, $keys);
+  public function landings(Range $r, ?string $prefix = NULL, ?array $keys = NULL, string $dim = 'page', ?string $host = NULL): array {
+    return $this->top($r, $dim, 10, 'entries', $prefix, $keys, $host);
   }
 
   /**
-   * Returns the top exit pages.
+   * Returns the top exit pages or URLs.
    */
-  public function exits(Range $r, ?string $prefix = NULL): array {
-    return $this->top($r, 'page', 10, 'exits', $prefix);
+  public function exits(Range $r, ?string $prefix = NULL, string $dim = 'page', ?string $host = NULL): array {
+    return $this->top($r, $dim, 10, 'exits', $prefix, NULL, $host);
+  }
+
+  /**
+   * Returns the primary recorded page key for each given URL path.
+   *
+   * Reads stored and live page_path rows (keyed as "<page_key>|<path>") and
+   * picks the page key with the most pageviews for each requested path.
+   *
+   * @param \Drupal\cookieless_stats\Range $r
+   *   The range.
+   * @param string[] $paths
+   *   Normalized URL paths to resolve.
+   * @param string|null $host
+   *   Optional canonical host filter; NULL for all domains.
+   *
+   * @return string[]
+   *   Page keys keyed by path; paths with no page_path row are omitted.
+   */
+  public function pagesForPaths(Range $r, array $paths, ?string $host = NULL): array {
+    $paths = array_values(array_unique(array_filter(
+      array_map('strval', $paths),
+      fn(string $p) => $p !== '' && $p !== '(other)',
+    )));
+    if (!$paths) {
+      return [];
+    }
+    $wanted = array_flip($paths);
+    $live = $this->liveDays($r);
+    $counts = [];
+
+    $query = $this->storedQuery($r, 'page_path', NULL, $live, $host);
+    $or = $query->orConditionGroup();
+    foreach ($paths as $path) {
+      $or->condition('d.dkey', '%|' . $this->database->escapeLike($path), 'LIKE');
+    }
+    $query->condition($or);
+    $query->addField('d', 'dkey');
+    $query->addExpression('SUM(d.pageviews)', 'pageviews');
+    $query->groupBy('d.dkey');
+    foreach ($query->execute() as $row) {
+      $parts = explode('|', (string) $row->dkey, 2);
+      if (count($parts) === 2 && isset($wanted[$parts[1]])) {
+        $counts[$parts[1]][$parts[0]] = ($counts[$parts[1]][$parts[0]] ?? 0) + (int) $row->pageviews;
+      }
+    }
+
+    foreach ($live as $day) {
+      foreach ($this->liveRows($day)['page_path'] ?? [] as $row) {
+        if ($host !== NULL && ($row['host'] ?? '') !== $host) {
+          continue;
+        }
+        $parts = explode('|', (string) $row['dkey'], 2);
+        if (count($parts) === 2 && isset($wanted[$parts[1]])) {
+          $counts[$parts[1]][$parts[0]] = ($counts[$parts[1]][$parts[0]] ?? 0) + (int) $row['pageviews'];
+        }
+      }
+    }
+
+    $result = [];
+    foreach ($counts as $path => $pages) {
+      uksort($pages, fn(string $a, string $b) => [$pages[$b], $a] <=> [$pages[$a], $b]);
+      $result[$path] = (string) array_key_first($pages);
+    }
+    return $result;
+  }
+
+  /**
+   * Returns the top URL paths whose page key starts with a given prefix.
+   *
+   * Aggregates page_path rows across all matching page keys (for example, all
+   * displays of a view or all routes of a module) by URL path.
+   *
+   * @param \Drupal\cookieless_stats\Range $r
+   *   The range.
+   * @param string $prefix
+   *   Page key prefix, such as "view:blog:" or "route:user.".
+   * @param int $limit
+   *   Maximum number of paths to return.
+   * @param string|null $host
+   *   Optional canonical host filter; NULL for all domains.
+   *
+   * @return array[]
+   *   Rows shaped like top(), with dkey set to the URL path.
+   */
+  public function pathsForPagePrefix(Range $r, string $prefix, int $limit = 20, ?string $host = NULL): array {
+    if ($prefix === '') {
+      return [];
+    }
+    $rows = $this->top($r, 'page_path', Aggregator::DIM_LIMIT, 'pageviews', $prefix, NULL, $host);
+    $by_path = [];
+    foreach ($rows as $row) {
+      $parts = explode('|', (string) $row['dkey'], 2);
+      if (count($parts) !== 2 || $parts[1] === '') {
+        continue;
+      }
+      $path = $parts[1];
+      $by_path[$path] ??= ['dkey' => $path] + array_fill_keys(self::METRICS, 0);
+      foreach (self::METRICS as $metric) {
+        $by_path[$path][$metric] += (int) $row[$metric];
+      }
+    }
+    $result = array_values($by_path);
+    usort($result, fn(array $a, array $b) => [$b['pageviews'], $a['dkey']] <=> [$a['pageviews'], $b['dkey']]);
+    return array_slice($result, 0, max(0, $limit));
   }
 
   /**
@@ -286,9 +442,9 @@ class Report {
    * @return int[][]
    *   The grid.
    */
-  public function heatmap(Range $r): array {
+  public function heatmap(Range $r, ?string $host = NULL): array {
     $grid = array_fill(0, 7, array_fill(0, 24, 0));
-    foreach ($this->dayRows($r, 'hour') as $row) {
+    foreach ($this->dayRows($r, 'hour', NULL, $host) as $row) {
       $hour = (int) $row['dkey'];
       if ($hour < 0 || $hour > 23) {
         continue;
@@ -387,9 +543,9 @@ class Report {
    * @return array[]
    *   Rows with day, dkey and every metric as integers.
    */
-  protected function dayRows(Range $r, string $dim, ?string $dkey = NULL): array {
+  protected function dayRows(Range $r, string $dim, ?string $dkey = NULL, ?string $host = NULL): array {
     $live = $this->liveDays($r);
-    $query = $this->storedQuery($r, $dim, NULL, $live)
+    $query = $this->storedQuery($r, $dim, NULL, $live, $host)
       ->fields('d', ['day', 'dkey', ...self::METRICS]);
     if ($dkey !== NULL) {
       $query->condition('d.dkey', $dkey);
@@ -400,6 +556,9 @@ class Report {
     }
     foreach ($live as $day) {
       foreach ($this->liveRows($day)[$dim] ?? [] as $row) {
+        if ($host !== NULL && ($row['host'] ?? '') !== $host) {
+          continue;
+        }
         if ($dkey === NULL || (string) $row['dkey'] === $dkey) {
           $rows[] = $this->cast(['day' => $day] + $row);
         }
@@ -419,12 +578,17 @@ class Report {
    *   A dkey prefix to match, or NULL.
    * @param int[] $live
    *   Days to exclude because they are computed in memory.
+   * @param string|null $host
+   *   Optional canonical host filter; NULL for all domains.
    */
-  protected function storedQuery(Range $r, string $dim, ?string $prefix, array $live): SelectInterface {
+  protected function storedQuery(Range $r, string $dim, ?string $prefix, array $live, ?string $host = NULL): SelectInterface {
     $query = $this->database->select('cookieless_stats_daily', 'd')
       ->condition('d.dim', $dim)
       ->condition('d.day', $r->from, '>=')
       ->condition('d.day', $r->to, '<=');
+    if ($host !== NULL) {
+      $query->condition('d.host', $host);
+    }
     if ($prefix !== NULL && $prefix !== '') {
       $query->condition('d.dkey', $this->database->escapeLike($prefix) . '%', 'LIKE');
     }

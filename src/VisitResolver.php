@@ -56,12 +56,13 @@ class VisitResolver {
    * @return array
    *   An array with 'vid' (int) and 'is_entry' (bool).
    */
-  public function resolve(string $visitor, int $day, int $now, string $path, string $refPath, string $refHost, array $ctx, string $device, string $browser): array {
+  public function resolve(string $visitor, int $day, int $now, string $path, string $refPath, string $refHost, array $ctx, string $device, string $browser, string $host = ''): array {
     $timeout = (int) $this->configFactory->get('cookieless_stats.settings')->get('visit_timeout');
     $candidates = $this->database->select('cookieless_stats_visit', 'v')
       ->fields('v', ['vid', 'last_path', 'last_ref', 'recent_paths'])
       ->condition('visitor', $visitor)
       ->condition('day', $day)
+      ->condition('host', $host)
       ->condition('last_seen', $now - $timeout * 60, '>=')
       ->orderBy('last_seen', 'DESC')
       ->orderBy('vid', 'DESC')
@@ -70,7 +71,7 @@ class VisitResolver {
 
     $match = $this->findContinuation($candidates, $path, $refPath);
     if ($match === NULL) {
-      $vid = $this->startVisit($visitor, $day, $now, $path, $refPath, $refHost, $ctx, $device, $browser);
+      $vid = $this->startVisit($visitor, $day, $now, $path, $refPath, $refHost, $ctx, $device, $browser, $host);
       return ['vid' => $vid, 'is_entry' => TRUE];
     }
 
@@ -124,10 +125,11 @@ class VisitResolver {
   /**
    * Inserts a new visit row and returns its id.
    */
-  protected function startVisit(string $visitor, int $day, int $now, string $path, string $refPath, string $refHost, array $ctx, string $device, string $browser): int {
+  protected function startVisit(string $visitor, int $day, int $now, string $path, string $refPath, string $refHost, array $ctx, string $device, string $browser, string $host = ''): int {
     return (int) $this->database->insert('cookieless_stats_visit')
       ->fields([
         'day' => $day,
+        'host' => $host,
         'visitor' => $visitor,
         'started' => $now,
         'last_seen' => $now,
