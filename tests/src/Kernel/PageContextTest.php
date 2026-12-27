@@ -232,11 +232,11 @@ class PageContextTest extends KernelTestBase {
   }
 
   /**
-   * Tests that error pages (403/404 and HttpException subrequests) get no beacon.
+   * Tests that error pages and HttpException subrequests get no beacon.
    */
   public function testErrorPagesExcluded(): void {
     $service = $this->container->get('cookieless_stats.page_attachments');
-    foreach (['system.401', 'system.403', 'system.404'] as $route) {
+    foreach (['system.401', 'system.403', 'system.404', 'system.4xx'] as $route) {
       $this->setCurrentRoute($route, '/missing');
       $attachments = [];
       $service->attach($attachments);

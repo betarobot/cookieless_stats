@@ -46,7 +46,7 @@ class CookielessStatsHooks {
     $output .= '<dt>' . $this->t('Viewing reports') . '</dt>';
     $output .= '<dd>' . $this->t('Users with the "View cookieless stats" permission can open the <a href=":dashboard">dashboard</a>, drill into a page, bundle or view, and see a Stats tab on each node.', [':dashboard' => Url::fromRoute('cookieless_stats.dashboard')->toString()]) . '</dd>';
     $output .= '<dt>' . $this->t('Configuring tracking') . '</dt>';
-    $output .= '<dd>' . $this->t('Excluded roles and paths, bot patterns, retention and other options are on the <a href=":settings">settings page</a>, which also summarises what is stored.', [':settings' => Url::fromRoute('cookieless_stats.settings')->toString()]) . '</dd>';
+    $output .= '<dd>' . $this->t('Excluded roles and paths, bot patterns, retention and other options are on the <a href=":settings">settings page</a>, which also summarizes what is stored.', [':settings' => Url::fromRoute('cookieless_stats.settings')->toString()]) . '</dd>';
     $output .= '<dt>' . $this->t('Popular content lists') . '</dt>';
     $output .= '<dd>' . $this->t('In Views, node fields, sorts and filters from the "Cookieless stats" group provide total views, 7 and 30 day views and visitors.') . '</dd>';
     $output .= '</dl>';

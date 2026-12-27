@@ -207,7 +207,12 @@ function cookieless_stats_update_10001(): void {
       'fields' => [
         'did' => ['type' => 'serial', 'unsigned' => TRUE, 'not null' => TRUE],
         'ts' => ['type' => 'int', 'unsigned' => TRUE, 'not null' => TRUE, 'default' => 0],
-        'day' => ['type' => 'int', 'not null' => TRUE, 'default' => 0, 'description' => 'YYYYMMDD in the site timezone.'],
+        'day' => [
+          'type' => 'int',
+          'not null' => TRUE,
+          'default' => 0,
+          'description' => 'YYYYMMDD in the site timezone.',
+        ],
         'visitor' => ['type' => 'char', 'length' => 32, 'not null' => TRUE, 'default' => ''],
         'file' => [
           'type' => 'varchar',
@@ -251,7 +256,12 @@ function cookieless_stats_update_10003(): void {
     $schema->createTable('cookieless_stats_rejected', [
       'description' => 'Requests filtered as automated or opted out, counted per day, page and reason.',
       'fields' => [
-        'day' => ['type' => 'int', 'not null' => TRUE, 'default' => 0, 'description' => 'YYYYMMDD in the site timezone.'],
+        'day' => [
+          'type' => 'int',
+          'not null' => TRUE,
+          'default' => 0,
+          'description' => 'YYYYMMDD in the site timezone.',
+        ],
         'page' => [
           'type' => 'varchar',
           'length' => 255,
@@ -371,8 +381,7 @@ function cookieless_stats_update_10007(): void {
 }
 
 /**
- * Adds a host column to hits, visits, downloads, rejections and daily totals
- * for multi-domain support.
+ * Adds a host column to stats tables for multi-domain support.
  */
 function cookieless_stats_update_10008(): void {
   $schema = \Drupal::database()->schema();

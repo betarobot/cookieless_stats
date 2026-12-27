@@ -133,10 +133,22 @@ class RangeTest extends UnitTestCase {
   /**
    * Computes today in the given timezone.
    */
-  public function testTodayHonoursTimezone(): void {
+  public function testTodayHonorsTimezone(): void {
     // 2025-11-14 23:00 UTC is already the 15th in Riga.
     $range = Range::fromQuery(['range' => '7d'], 1763161200, 'Europe/Riga');
     $this->assertSame(20251115, $range->to);
+  }
+
+  /**
+   * Active preset reflects valid presets, NULL for custom, and 30d fallback.
+   */
+  public function testActivePreset(): void {
+    $this->assertSame('30d', Range::activePreset([]));
+    $this->assertSame('7d', Range::activePreset(['range' => '7d']));
+    $this->assertSame('12m', Range::activePreset(['range' => '12m']));
+    $this->assertNull(Range::activePreset(['from' => '2026-11-01', 'to' => '2026-11-10']));
+    $this->assertSame('30d', Range::activePreset(['range' => 'garbage']));
+    $this->assertSame('30d', Range::activePreset(['from' => '2020-01-01', 'to' => '2026-11-01']));
   }
 
 }

@@ -41,7 +41,7 @@ class VisitResolver {
    * @param int $now
    *   The hit timestamp.
    * @param string $path
-   *   The normalised path of the hit.
+   *   The normalized path of the hit.
    * @param string $refPath
    *   The internal referrer path, or '' if none or external.
    * @param string $refHost
@@ -52,6 +52,8 @@ class VisitResolver {
    *   The device class.
    * @param string $browser
    *   The browser family.
+   * @param string $host
+   *   The resolved canonical host key for the request.
    *
    * @return array
    *   An array with 'vid' (int) and 'is_entry' (bool).

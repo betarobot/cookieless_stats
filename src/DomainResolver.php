@@ -12,8 +12,8 @@ use Symfony\Component\HttpFoundation\Request;
  *
  * Works generically from the HTTP host on any multi-domain Drupal site. When
  * the Domain Access module is installed, active domain negotiation (including
- * domain aliases) and configured domain labels are used automatically. Other
- * modules can customize domain mapping via hook_cookieless_stats_domain_alter().
+ * domain aliases) and configured domain labels are used automatically. Modules
+ * can customize domain mapping via hook_cookieless_stats_domain_alter().
  */
 class DomainResolver {
 

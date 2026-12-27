@@ -38,6 +38,8 @@ It provides:
   days.
 - A dashboard at `/admin/reports/cookieless-stats` with charts, drill-down
   reports and a "Stats" tab on each node.
+- Multi-domain support: isolates and filters traffic per domain (with automatic
+  Domain Access integration when installed).
 - Per-node counters exposed to Views.
 
 Charts are server-rendered inline SVG. Every chart has a "Show data table"
@@ -150,13 +152,13 @@ Visitor hash:
 
 ```
 substr(hash_hmac('sha256',
-  ip . "\n" . user_agent . "\n" . accept_language . "\n" . host,
+  ip . "\n" . user_agent . "\n" . accept_language . "\n" . canonical_host,
   daily_salt), 0, 32)
 ```
 
 The salt is 32 random bytes kept in State and replaced on the first hit of each
 day (site timezone) or by cron. The previous salt is overwritten, so a visitor
-cannot be recognised on another day. Because the hash includes
+cannot be recognized on another day. Because the hash includes
 `Accept-Language`, two people with the same IP and browser can often be told
 apart.
 
@@ -188,14 +190,15 @@ Raw hits, table `cookieless_stats_hit` (kept for the raw retention period):
 - `ts`: hit time, Unix timestamp.
 - `day`: day as YYYYMMDD in the site timezone.
 - `hour`: hour of day, 0 to 23.
+- `host`: normalized domain key of the request (without leading `www.`).
 - `visitor`: 32-character hash described above, valid for one day only.
 - `vid`: id of the visit the hit belongs to.
-- `path`: normalised path, without query string, at most 255 characters.
+- `path`: normalized path, without query string, at most 255 characters.
 - `type`, `pkey`, `bundle`: page kind (`node`, `view`, `term`, `route`, or
   one a custom module adds), its key (for example a node id or
   `view:display`) and its bundle or vocabulary. Keys a custom module stores,
   such as `view:display:first/second` for view arguments, are kept as they
-  are; without the module they are labelled with their raw values.
+  are; without the module they are labeled with their raw values.
 - `front`: whether the page is the front page.
 - `referrer_host`: host of an external referrer, empty if none.
 - `device`: `mobile`, `tablet` or `desktop`.
@@ -204,7 +207,7 @@ Raw hits, table `cookieless_stats_hit` (kept for the raw retention period):
 
 Raw visits, table `cookieless_stats_visit` (kept for the raw retention period):
 
-- `vid`, `day`, `visitor` (same daily hash), `started`, `last_seen`,
+- `vid`, `day`, `host`, `visitor` (same daily hash), `started`, `last_seen`,
   `pageviews`.
 - `last_path`, `last_ref` (internal referrer path of the last hit) and
   `recent_paths` (the last five paths, JSON), used only for threading.
@@ -212,23 +215,23 @@ Raw visits, table `cookieless_stats_visit` (kept for the raw retention period):
 - `referrer_host`, `device`, `browser`.
 
 Raw downloads, table `cookieless_stats_download` (kept for the raw retention
-period): `did`, `ts`, `day`, `visitor` (same daily hash) and `file`: the path
-of a file on this site, or host and path of a file elsewhere, without query
-string, at most 255 characters.
+period): `did`, `ts`, `day`, `host`, `visitor` (same daily hash) and `file`:
+the path of a file on this site, or host and path of a file elsewhere, without
+query string, at most 255 characters.
 
 Daily aggregates, table `cookieless_stats_daily` (kept for the aggregate
-retention period, by default forever): `day`, `dim`, `dkey`, `pageviews`,
-`visitors`, `visits`, `entries`, `exits`. Dimensions are `total`, `path`,
-`page`, `bundle`, `referrer`, `device`, `browser`, `hour` and `download`
-(per file: `pageviews` holds the downloads and `visitors` the distinct
-visitors who downloaded it). Aggregates contain no visitor hashes. Per day,
-only the top 1000 `path` keys (by pageviews), `referrer` keys (by visits) and
-`download` keys (by downloads) are kept; the rest is summed into one row with
-the key `(other)`.
+retention period, by default forever): `day`, `host`, `dim`, `dkey`,
+`pageviews`, `visitors`, `visits`, `entries`, `exits`. Dimensions are `total`,
+`path`, `page`, `page_path`, `bundle`, `referrer`, `device`, `browser`, `hour`
+and `download` (per file: `pageviews` holds the downloads and `visitors` the
+distinct visitors who downloaded it). Aggregates contain no visitor hashes. Per
+day and domain, only the top 1000 `path` and `page_path` keys (by pageviews),
+`referrer` keys (by visits) and `download` keys (by downloads) are kept; the
+rest is summed into one row with the key `(other)`.
 
 Filtered requests, table `cookieless_stats_rejected` (kept for the aggregate
-retention period, but never more than 90 days): `day`, `page`, `reason`,
-`count`. `page` is the page key
+retention period, but never more than 90 days): `day`, `host`, `page`,
+`reason`, `count`. `page` is the page key
 from the signed page context (as the `page` dimension), empty for the download
 route. `reason` is `privacy` (a privacy signal), `ua` (bot user agent),
 `headless` (headless browser client hint), `headers` (missing
@@ -253,7 +256,7 @@ hours; nothing is written to the log, because core adds the client IP to log
 entries.
 
 Defaults: raw rows are kept 2 days (minimum 1), aggregates forever. Salt
-rotation: daily. Logged-in users are recognised only through the session
+rotation: daily. Logged-in users are recognized only through the session
 cookie Drupal already sets for them, which the module reads server-side to
 apply role exclusion; it sets and stores no cookie of its own.
 
@@ -310,7 +313,7 @@ are cached with the node and refreshed when cron recomputes them.
 
 Core handles nodes, taxonomy terms, Views pages and other routes. Handling
 for one site, such as view arguments or a custom route counted per item, goes
-in a small custom module so that it survives updates of this module. Two
+in a small custom module so that it survives updates of this module. Three
 alter hooks, documented in `cookieless_stats.api.php`, are the whole API:
 
 - `hook_cookieless_stats_page_context_alter(array &$context, $route_match)`
@@ -321,14 +324,19 @@ alter hooks, documented in `cookieless_stats.api.php`, are the whole API:
 - `hook_cookieless_stats_labels_alter(array &$labels, string $dim)` names
   keys on the dashboard and links them. It is called once per list, so
   entities can be loaded in bulk.
+- `hook_cookieless_stats_domain_alter(string &$host, $request)` overrides the
+  canonical domain key recorded for a request (for example, collapsing a
+  regional subdomain onto its primary domain).
 
 ## Known limitations
 
-- Downloads are counted from link clicks on tracked pages. Downloads started
-  another way (a copied or shared link, "Save link as", a script, an app's
-  own updater) are not counted, and neither are clicks by visitors with a
-  privacy signal when that is honored. A click is counted even if the
-  download is cancelled.
+- Client-side downloads are counted from link clicks on tracked pages;
+  downloads started another way (a copied or shared link to the raw file,
+  "Save link as", a script, an app's own updater) are not counted unless
+  linked through `/dl/<file>`. In `exclude` privacy-signal mode, clicks by
+  visitors sending GPC or DNT are not counted (in the default `reduce` mode,
+  the download is counted without a visitor identifier). A click is counted
+  even if the download is canceled.
 - Unique visitors are approximate. Same IP, same browser and same language
   within 30 minutes with no referrer merge. A visit crossing midnight splits.
   Visitors over a range are visitor-days, not true unique people.

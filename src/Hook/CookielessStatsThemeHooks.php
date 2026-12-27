@@ -45,6 +45,7 @@ class CookielessStatsThemeHooks {
         'variables' => [
           'title' => '',
           'aria_label' => '',
+          'svg_role' => 'img',
           'view_box' => '0 0 640 32',
           'bars' => [],
           'table' => [],

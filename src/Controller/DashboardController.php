@@ -13,6 +13,7 @@ use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Controller\ControllerBase;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\DependencyInjection\AutowireTrait;
+use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Url;
 use Drupal\node\NodeInterface;
 use Symfony\Component\HttpFoundation\Request;
@@ -44,6 +45,11 @@ class DashboardController extends ControllerBase {
    * Active canonical host filter, or NULL for all domains.
    */
   protected ?string $activeHost = NULL;
+
+  /**
+   * Active range preset key ('7d', '30d', '90d', '12m'), or NULL if custom.
+   */
+  protected ?string $activePreset = '30d';
 
   /**
    * Constructs a DashboardController.
@@ -124,7 +130,7 @@ class DashboardController extends ControllerBase {
   }
 
   /**
-   * Drill-down of one page, bundle, path, referrer, download, device or browser.
+   * Drill-down of a page, bundle, path, referrer, download, device or browser.
    */
   public function detail(Request $request, string $dim, string $dkey = ''): array {
     if (!in_array($dim, self::DIMENSIONS, TRUE)) {
@@ -160,17 +166,17 @@ class DashboardController extends ControllerBase {
    * Resolves the range, domain filter and rolls up pending days before reading.
    */
   protected function prepare(Request $request): Range {
-    if ($this->rollup->pendingDays()) {
-      $this->rollup->run(5);
-    }
+    $this->rollup->run(5);
+    $query = $request->query->all();
     $domain = DomainResolver::normalizeHost((string) $request->query->get('domain', ''));
     $this->activeHost = $domain !== '' ? $domain : NULL;
-    $this->rangeQuery = array_intersect_key($request->query->all(), array_flip(['range', 'from', 'to']));
+    $this->activePreset = Range::activePreset($query);
+    $this->rangeQuery = array_intersect_key($query, array_flip(['range', 'from', 'to']));
     if ($this->activeHost !== NULL) {
       $this->rangeQuery['domain'] = $this->activeHost;
     }
     $tz = (string) $this->config('system.date')->get('timezone.default') ?: 'UTC';
-    return Range::fromQuery($request->query->all(), $this->time->getRequestTime(), $tz);
+    return Range::fromQuery($query, $this->time->getRequestTime(), $tz);
   }
 
   /**
@@ -207,7 +213,7 @@ class DashboardController extends ControllerBase {
         $prefix = 'route:' . $bkey . '.';
       }
       elseif (in_array($btype, ['node', 'term'], TRUE)) {
-        $keys = $this->bundlePageKeys($dkey);
+        $keys = $this->bundlePageKeys($range, $dkey);
       }
       elseif ($btype !== '') {
         $prefix = $btype . ':';
@@ -251,8 +257,9 @@ class DashboardController extends ControllerBase {
       $sections[] = $this->tableSection($this->t('Landing pages'), 'page', $this->report->landings($range, $prefix, $keys, 'page', $host), 'entries');
     }
     // A vocabulary also rolls up the content tagged with any of its terms.
-    if ($dim === 'bundle' && str_starts_with($dkey, 'term:') && $keys) {
-      $tagged = $this->taggedPageKeys(array_map(fn($k) => (int) substr($k, 5), $keys));
+    if ($dim === 'bundle' && str_starts_with($dkey, 'term:')) {
+      $vid = substr($dkey, 5);
+      $tagged = $vid !== '' ? $this->vocabularyTaggedPageKeys($vid) : NULL;
       if ($tagged !== NULL) {
         $section = $this->tableSection($this->t('Tagged content'), 'page', $this->report->top($range, 'page', 20, 'pageviews', NULL, $tagged, $host), 'pageviews');
         $section['help'] = $this->t('Pages of the content tagged with any term of this vocabulary.');
@@ -383,20 +390,86 @@ class DashboardController extends ControllerBase {
   }
 
   /**
-   * Returns the page keys of all entities in a node or term bundle.
+   * Returns the page keys of active entities in a node or term bundle.
+   *
+   * Intersects recorded page keys in the range with the bundle's entities so
+   * large sites never load hundreds of thousands of unviewed entity IDs.
    *
    * @return string[]|null
    *   The keys, or NULL when the bundle key is of another kind.
    */
-  protected function bundlePageKeys(string $dkey): ?array {
+  protected function bundlePageKeys(Range $range, string $dkey): ?array {
     [$type, $bundle] = explode(':', $dkey, 2) + [1 => ''];
-    $map = ['node' => ['node', 'type'], 'term' => ['taxonomy_term', 'vid']];
-    if (!isset($map[$type]) || !$this->entityTypeManager()->hasDefinition($map[$type][0])) {
+    $map = [
+      'node' => ['node', 'type', 'nid'],
+      'term' => ['taxonomy_term', 'vid', 'tid'],
+    ];
+    if ($bundle === '' || !isset($map[$type]) || !$this->entityTypeManager()->hasDefinition($map[$type][0])) {
       return NULL;
     }
-    $storage = $this->entityTypeManager()->getStorage($map[$type][0]);
-    $ids = $storage->getQuery()->accessCheck(FALSE)->condition($map[$type][1], $bundle)->execute();
-    return array_map(fn($id) => $type . ':' . $id, array_values($ids));
+    [$entity_type, $bundle_field, $id_field] = $map[$type];
+    $candidates = $this->recordedEntityIds($range, $type);
+    if (!$candidates) {
+      return [];
+    }
+    $storage = $this->entityTypeManager()->getStorage($entity_type);
+    $matched = [];
+    foreach (array_chunk($candidates, Report::KEY_CHUNK) as $chunk) {
+      $ids = $storage->getQuery()
+        ->accessCheck(FALSE)
+        ->condition($bundle_field, $bundle)
+        ->condition($id_field, $chunk, 'IN')
+        ->execute();
+      foreach ($ids as $id) {
+        $matched[(int) $id] = $type . ':' . (int) $id;
+      }
+    }
+    return array_values($matched);
+  }
+
+  /**
+   * Returns distinct numeric entity IDs recorded for a page type in a range.
+   *
+   * @return int[]
+   *   Candidate entity IDs from stored daily rows and raw hits.
+   */
+  protected function recordedEntityIds(Range $range, string $type): array {
+    $ids = [];
+    $prefix = $type . ':';
+    $prefix_len = strlen($prefix);
+
+    $daily = $this->database->select('cookieless_stats_daily', 'd')
+      ->fields('d', ['dkey'])
+      ->distinct()
+      ->condition('d.dim', 'page')
+      ->condition('d.day', [$range->from, $range->to], 'BETWEEN')
+      ->condition('d.dkey', $this->database->escapeLike($prefix) . '%', 'LIKE');
+    if ($this->activeHost !== NULL) {
+      $daily->condition('d.host', $this->activeHost);
+    }
+    foreach ($daily->execute()->fetchCol() as $dkey) {
+      $raw_id = substr((string) $dkey, $prefix_len);
+      if (ctype_digit($raw_id)) {
+        $ids[(int) $raw_id] = (int) $raw_id;
+      }
+    }
+
+    $hits = $this->database->select('cookieless_stats_hit', 'h')
+      ->fields('h', ['pkey'])
+      ->distinct()
+      ->condition('h.day', [$range->from, $range->to], 'BETWEEN')
+      ->condition('h.type', $type);
+    if ($this->activeHost !== NULL) {
+      $hits->condition('h.host', $this->activeHost);
+    }
+    foreach ($hits->execute()->fetchCol() as $pkey) {
+      $raw_id = (string) $pkey;
+      if (ctype_digit($raw_id)) {
+        $ids[(int) $raw_id] = (int) $raw_id;
+      }
+    }
+
+    return array_values($ids);
   }
 
   /**
@@ -432,8 +505,8 @@ class DashboardController extends ControllerBase {
       $view->execute();
       $keys = [];
       foreach ($view->result as $row) {
-        $entity = $row->_entity ?? NULL;
-        $prefix = match ($entity?->getEntityTypeId()) {
+        $entity = $row->_entity;
+        $prefix = match ($entity instanceof EntityInterface ? $entity->getEntityTypeId() : NULL) {
           'node' => 'node:',
           'taxonomy_term' => 'term:',
           default => NULL,
@@ -489,6 +562,39 @@ class DashboardController extends ControllerBase {
     arsort($latest);
     $nids = array_slice(array_keys($latest), 0, self::LISTING_LIMIT);
     return array_map(fn($nid) => 'node:' . $nid, $nids);
+  }
+
+  /**
+   * Returns the page keys of content tagged with any term of a vocabulary.
+   *
+   * @return string[]|null
+   *   Up to LISTING_LIMIT keys, most recently tagged first, or NULL when the
+   *   vocabulary has no terms or the taxonomy index is unavailable.
+   */
+  protected function vocabularyTaggedPageKeys(string $vid): ?array {
+    $schema = $this->database->schema();
+    if (!$schema->tableExists('taxonomy_index') || !$schema->tableExists('taxonomy_term_field_data')) {
+      return NULL;
+    }
+    $has_terms = (bool) $this->database->select('taxonomy_term_field_data', 'td')
+      ->fields('td', ['tid'])
+      ->condition('td.vid', $vid)
+      ->range(0, 1)
+      ->execute()
+      ->fetchField();
+    if (!$has_terms) {
+      return NULL;
+    }
+    $query = $this->database->select('taxonomy_index', 'ti');
+    $query->innerJoin('taxonomy_term_field_data', 'td', 'td.tid = ti.tid');
+    $query->condition('td.vid', $vid)
+      ->groupBy('ti.nid')
+      ->range(0, self::LISTING_LIMIT);
+    $query->addField('ti', 'nid');
+    $query->addExpression('MAX(ti.created)', 'latest');
+    $query->orderBy('latest', 'DESC');
+    $nids = $query->execute()->fetchCol();
+    return array_map(fn($nid) => 'node:' . (int) $nid, $nids);
   }
 
   /**
@@ -827,19 +933,25 @@ class DashboardController extends ControllerBase {
     $domain_query = $this->activeHost !== NULL ? ['domain' => $this->activeHost] : [];
     $links = [];
     foreach (array_keys(Range::PRESETS) as $preset) {
+      $is_active = $this->activePreset === $preset;
       $links[] = [
         '#type' => 'link',
         '#title' => $preset,
         '#url' => Url::fromRoute($route, $params, ['query' => $extra_query + $domain_query + ['range' => $preset]]),
+        '#attributes' => $is_active ? ['class' => ['is-active'], 'aria-current' => 'true'] : [],
       ];
     }
     $picker = [
       '#type' => 'container',
       '#attributes' => ['class' => ['cls-picker']],
-      'presets' => ['#theme' => 'item_list', '#items' => $links],
+      'presets' => [
+        '#theme' => 'item_list',
+        '#items' => $links,
+        '#attributes' => ['role' => 'list'],
+      ],
       'custom' => [
         '#type' => 'inline_template',
-        '#template' => '<form method="get" action="{{ action }}">{% for name, value in extra %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}<label>{{ from_label }} <input type="date" name="from" value="{{ from }}" required></label> <label>{{ to_label }} <input type="date" name="to" value="{{ to }}" required></label> <input type="submit" class="button button--small" value="{{ apply }}"></form>',
+        '#template' => '<form method="get" action="{{ action }}">{% for name, value in extra %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}<label for="cls-range-from">{{ from_label }} <input id="cls-range-from" type="date" name="from" value="{{ from }}" required></label> <label for="cls-range-to">{{ to_label }} <input id="cls-range-to" type="date" name="to" value="{{ to }}" required></label> <input type="submit" class="button button--small" value="{{ apply }}"></form>',
         '#context' => [
           'action' => Url::fromRoute($route, $params)->toString(TRUE)->getGeneratedUrl(),
           'extra' => $extra_query + $domain_query,
@@ -880,11 +992,11 @@ class DashboardController extends ControllerBase {
         '#type' => 'link',
         '#title' => $this->t('All domains'),
         '#url' => Url::fromRoute($route, $params, ['query' => $extra_query + $range_only]),
-        '#attributes' => $this->activeHost === NULL ? ['class' => ['is-active']] : [],
+        '#attributes' => $this->activeHost === NULL ? ['class' => ['is-active'], 'aria-current' => 'true'] : [],
       ],
     ];
     foreach ($options as $host => $label) {
-      $attrs = $this->activeHost === $host ? ['class' => ['is-active']] : [];
+      $attrs = $this->activeHost === $host ? ['class' => ['is-active'], 'aria-current' => 'true'] : [];
       if ($label !== $host) {
         $attrs['title'] = $host;
       }
@@ -898,7 +1010,7 @@ class DashboardController extends ControllerBase {
     return [
       '#theme' => 'item_list',
       '#items' => $items,
-      '#attributes' => ['class' => ['cls-domains']],
+      '#attributes' => ['class' => ['cls-domains'], 'role' => 'list'],
     ];
   }
 

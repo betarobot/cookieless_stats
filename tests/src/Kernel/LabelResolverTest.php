@@ -30,8 +30,18 @@ class LabelResolverTest extends KernelTestBase {
       'label' => 'Related',
       'base_table' => 'node_field_data',
       'display' => [
-        'default' => ['id' => 'default', 'display_plugin' => 'default', 'display_title' => 'Default', 'display_options' => []],
-        'page_1' => ['id' => 'page_1', 'display_plugin' => 'page', 'display_title' => 'Page', 'display_options' => []],
+        'default' => [
+          'id' => 'default',
+          'display_plugin' => 'default',
+          'display_title' => 'Default',
+          'display_options' => [],
+        ],
+        'page_1' => [
+          'id' => 'page_1',
+          'display_plugin' => 'page',
+          'display_title' => 'Page',
+          'display_options' => [],
+        ],
       ],
     ])->save();
     $this->container->get('router.builder')->rebuild();
@@ -49,7 +59,11 @@ class LabelResolverTest extends KernelTestBase {
       'forum:12' => 'General forum',
       'view:related:page_1:7/news' => 'Related to Food',
     ]);
-    $rows = $labels->annotate('page', [['dkey' => 'forum:12'], ['dkey' => 'view:related:page_1:7/news'], ['dkey' => 'route:user.login']]);
+    $rows = $labels->annotate('page', [
+      ['dkey' => 'forum:12'],
+      ['dkey' => 'view:related:page_1:7/news'],
+      ['dkey' => 'route:user.login'],
+    ]);
     $this->assertSame(['General forum', 'Related to Food', 'Log in'], array_column($rows, 'label'));
     $this->assertSame('/user/login', $rows[2]['url']->toString());
     // A route is of the kind of the module its name starts with; a view names
@@ -66,10 +80,34 @@ class LabelResolverTest extends KernelTestBase {
       'label' => 'Stories',
       'base_table' => 'node_field_data',
       'display' => [
-        'default' => ['id' => 'default', 'display_plugin' => 'default', 'display_title' => 'Default', 'display_options' => ['title' => 'Latest stories']],
-        'page_1' => ['id' => 'page_1', 'display_plugin' => 'page', 'display_title' => 'Page', 'display_options' => ['path' => 'stories']],
-        'page_3' => ['id' => 'page_3', 'display_plugin' => 'page', 'display_title' => 'Archive', 'display_options' => ['path' => 'stories/archive']],
-        'page_2' => ['id' => 'page_2', 'display_plugin' => 'page', 'display_title' => 'By tag', 'display_options' => ['path' => 'stories/%', 'title' => 'Stories in {{ arguments.tid }}', 'defaults' => ['title' => FALSE]]],
+        'default' => [
+          'id' => 'default',
+          'display_plugin' => 'default',
+          'display_title' => 'Default',
+          'display_options' => ['title' => 'Latest stories'],
+        ],
+        'page_1' => [
+          'id' => 'page_1',
+          'display_plugin' => 'page',
+          'display_title' => 'Page',
+          'display_options' => ['path' => 'stories'],
+        ],
+        'page_3' => [
+          'id' => 'page_3',
+          'display_plugin' => 'page',
+          'display_title' => 'Archive',
+          'display_options' => ['path' => 'stories/archive'],
+        ],
+        'page_2' => [
+          'id' => 'page_2',
+          'display_plugin' => 'page',
+          'display_title' => 'By tag',
+          'display_options' => [
+            'path' => 'stories/%',
+            'title' => 'Stories in {{ arguments.tid }}',
+            'defaults' => ['title' => FALSE],
+          ],
+        ],
       ],
     ])->save();
     $this->container->get('router.builder')->rebuild();
@@ -137,7 +175,11 @@ class LabelResolverTest extends KernelTestBase {
     $this->assertSame(['Direct', 'Other referrers', 'example.org'], array_column($refs, 'label'));
     $this->assertSame(['No referrer', 'Capped', ''], array_column($refs, 'kind'));
 
-    $downloads = $labels->annotate('download', [['dkey' => '/files/app.zip'], ['dkey' => 'dl.example.org/app.dmg'], ['dkey' => '(other)']]);
+    $downloads = $labels->annotate('download', [
+      ['dkey' => '/files/app.zip'],
+      ['dkey' => 'dl.example.org/app.dmg'],
+      ['dkey' => '(other)'],
+    ]);
     $this->assertSame(['ZIP', 'External · DMG', 'Capped'], array_column($downloads, 'kind'));
     $this->assertSame('/files/app.zip', $downloads[0]['url']->toString());
     $this->assertNull($downloads[1]['url']);

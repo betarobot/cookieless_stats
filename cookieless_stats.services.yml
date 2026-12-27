@@ -33,7 +33,7 @@ services:
     arguments: ['@database']
   cookieless_stats.rollup:
     class: Drupal\cookieless_stats\Rollup
-    arguments: ['@database', '@config.factory', '@datetime.time', '@cookieless_stats.aggregator', '@cache_tags.invalidator']
+    arguments: ['@database', '@config.factory', '@datetime.time', '@cookieless_stats.aggregator', '@cache_tags.invalidator', '@lock']
   cookieless_stats.report:
     class: Drupal\cookieless_stats\Report
     arguments: ['@database', '@config.factory', '@datetime.time', '@cookieless_stats.aggregator', '@cookieless_stats.rollup']

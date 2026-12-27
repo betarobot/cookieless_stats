@@ -78,6 +78,30 @@ final class Range {
   }
 
   /**
+   * Returns the preset key active for the given query parameters, or NULL.
+   *
+   * Returns NULL when a valid custom from/to date range is active, and '30d'
+   * when the query falls back to the default 30-day range.
+   */
+  public static function activePreset(array $query): ?string {
+    $preset = $query['range'] ?? NULL;
+    if (is_string($preset) && isset(self::PRESETS[$preset])) {
+      return $preset;
+    }
+    $from = self::parseDate($query['from'] ?? NULL);
+    $to = self::parseDate($query['to'] ?? NULL);
+    if ($from !== NULL && $to !== NULL) {
+      if ($from > $to) {
+        [$from, $to] = [$to, $from];
+      }
+      if ((new Range(self::toInt($from), self::toInt($to)))->length() <= self::MAX_DAYS) {
+        return NULL;
+      }
+    }
+    return '30d';
+  }
+
+  /**
    * Returns the range of the same length immediately before this one.
    */
   public function previous(): Range {

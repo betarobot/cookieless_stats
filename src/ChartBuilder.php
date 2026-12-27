@@ -162,12 +162,16 @@ class ChartBuilder {
     $bar_width = 270;
     $bars = [];
     $table_rows = [];
+    $has_links = FALSE;
     foreach ($rows as $i => $row) {
       $label = (string) ($row[$labelKey] ?? '');
       $value = (float) ($row[$valueKey] ?? 0);
       $width = $max > 0 ? $value / $max * $bar_width : 0;
       $url_obj = ($row['url'] ?? NULL) instanceof Url ? $row['url'] : NULL;
       $url_str = $url_obj ? $url_obj->toString(TRUE)->getGeneratedUrl() : (is_string($row['url'] ?? NULL) ? $row['url'] : '');
+      if ($url_str !== '') {
+        $has_links = TRUE;
+      }
       $bars[] = [
         'y' => $i * $row_height + 4,
         'text_y' => $i * $row_height + 17,
@@ -197,6 +201,7 @@ class ChartBuilder {
       '#attached' => ['library' => ['cookieless_stats/dashboard']],
       '#title' => $title,
       '#aria_label' => $aria,
+      '#svg_role' => $has_links ? 'group' : 'img',
       '#view_box' => '0 0 ' . self::HBAR_WIDTH . ' ' . max(1, count($rows) * $row_height + 8),
       '#bars' => $bars,
       '#table' => [

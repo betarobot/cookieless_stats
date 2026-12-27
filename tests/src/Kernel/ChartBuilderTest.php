@@ -144,6 +144,13 @@ class ChartBuilderTest extends KernelTestBase {
     $this->assertDoesNotMatchRegularExpression('/(?<![a-z-])NAN(?![a-z-])/i', $html);
     $html = $this->html($this->chart()->hbar([['dkey' => '/', 'pageviews' => 0]], 'dkey', 'pageviews', 'Zero'));
     $this->assertDoesNotMatchRegularExpression('/(?<![a-z-])NAN(?![a-z-])/i', $html);
+
+    $linked = $this->html($this->chart()->hbar([
+      ['dkey' => 'desktop', 'pageviews' => 5, 'url' => '/admin/reports/cookieless-stats/device/desktop'],
+    ], 'dkey', 'pageviews', 'Devices'));
+    $this->assertStringContainsString('role="group"', $linked);
+    $this->assertStringContainsString('class="cls-bar-link"', $linked);
+    $this->assertStringNotContainsString('tabindex="0"', $linked);
   }
 
   /**

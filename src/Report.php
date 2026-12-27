@@ -539,6 +539,8 @@ class Report {
    *   The dimension.
    * @param string|null $dkey
    *   An exact dkey, or NULL for any.
+   * @param string|null $host
+   *   Optional canonical host filter; NULL for all domains.
    *
    * @return array[]
    *   Rows with day, dkey and every metric as integers.

@@ -4,6 +4,7 @@ namespace Drupal\Tests\cookieless_stats\Kernel;
 
 use Drupal\cookieless_stats\DomainResolver;
 use Drupal\cookieless_stats\Range;
+use Drupal\cookieless_stats\Report;
 use Drupal\Core\DependencyInjection\ContainerBuilder;
 use Drupal\KernelTests\KernelTestBase;
 use PHPUnit\Framework\Attributes\Group;
@@ -82,26 +83,84 @@ class MultiDomainTest extends KernelTestBase {
    * Tests hostname normalization and optional Domain Access negotiation.
    */
   public function testDomainResolver(): void {
-    $this->assertSame('calligaris.it', DomainResolver::normalizeHost('WWW.Calligaris.IT:443'));
-    $this->assertSame('shop.calligaris.com', DomainResolver::normalizeHost('shop.calligaris.com'));
+    $this->assertSame('example.it', DomainResolver::normalizeHost('WWW.Example.IT:443'));
+    $this->assertSame('shop.example.com', DomainResolver::normalizeHost('shop.example.com'));
 
     // With a Domain Access negotiator stub, aliases map to canonical host.
-    $negotiator = new class {
-      public function getActiveDomain(bool $reset = FALSE): object {
-        return new class {
-          public function getHostname(): string {
-            return 'www.calligaris.it';
-          }
-        };
+    $active_domain = new class {
+
+      /**
+       * Returns the canonical domain hostname.
+       */
+      public function getHostname(): string {
+        return 'www.example.it';
       }
+
+    };
+    $negotiator = new class($active_domain) {
+
+      /**
+       * Constructs the stub negotiator.
+       */
+      public function __construct(private object $domain) {}
+
+      /**
+       * Returns the active domain entity stub.
+       */
+      public function getActiveDomain(bool $reset = FALSE): object {
+        return $this->domain;
+      }
+
     };
     $resolver = new DomainResolver(
       $this->container->get('entity_type.manager'),
       $this->container->get('module_handler'),
       $negotiator,
     );
-    $request = Request::create('https://m.calligaris.it/_c/e', 'POST');
-    $this->assertSame('calligaris.it', $resolver->resolve($request));
+    $request = Request::create('https://m.example.it/_c/e', 'POST');
+    $this->assertSame('example.it', $resolver->resolve($request));
+
+    // With domain negotiation active, a referrer or download on example.it
+    // from m.example.it is recognized as internal to example.it.
+    $this->container->set('cookieless_stats.domain_resolver', $resolver);
+    $page = $this->container->get('cookieless_stats.page_context');
+    $c = $page->encode(['t' => 'node', 'k' => '10', 'b' => 'product', 'f' => 0]);
+    $first = Request::create('https://example.it/_c/e', 'POST', [], [], [], [
+      'HTTP_USER_AGENT' => self::UA,
+      'REMOTE_ADDR' => '203.0.113.9',
+      'HTTP_ACCEPT_LANGUAGE' => 'en',
+      'CONTENT_TYPE' => 'application/json',
+    ], json_encode(['p' => '/sofas', 'r' => '', 'c' => $c, 's' => $page->sign($c)]));
+    $second = Request::create('https://m.example.it/_c/e', 'POST', [], [], [], [
+      'HTTP_USER_AGENT' => self::UA,
+      'REMOTE_ADDR' => '203.0.113.9',
+      'HTTP_ACCEPT_LANGUAGE' => 'en',
+      'CONTENT_TYPE' => 'application/json',
+    ], json_encode([
+      'p' => '/sofas/detail',
+      'r' => 'https://example.it/sofas',
+      'c' => $c,
+      's' => $page->sign($c),
+    ]));
+    $dl = Request::create('https://m.example.it/_c/e', 'POST', [], [], [], [
+      'HTTP_USER_AGENT' => self::UA,
+      'REMOTE_ADDR' => '203.0.113.9',
+      'HTTP_ACCEPT_LANGUAGE' => 'en',
+      'CONTENT_TYPE' => 'application/json',
+    ], json_encode([
+      'e' => 'd',
+      'd' => 'https://example.it/files/catalog.pdf',
+      'p' => '/sofas/detail',
+      'c' => $c,
+      's' => $page->sign($c),
+    ]));
+    $tracker = $this->container->get('cookieless_stats.tracker');
+    $this->assertTrue($tracker->record($first));
+    $this->assertTrue($tracker->record($second));
+    $this->assertTrue($tracker->record($dl));
+    $this->assertSame(1, (int) $this->container->get('database')->select('cookieless_stats_visit')->countQuery()->execute()->fetchField());
+    $file = $this->container->get('database')->select('cookieless_stats_download', 'd')->fields('d', ['file'])->execute()->fetchField();
+    $this->assertSame('/files/catalog.pdf', $file);
   }
 
   /**
@@ -111,10 +170,12 @@ class MultiDomainTest extends KernelTestBase {
     $ctx_sofa = ['t' => 'node', 'k' => '10', 'b' => 'product'];
     $ctx_table = ['t' => 'node', 'k' => '20', 'b' => 'product'];
 
-    // Same visitor visits both domains: each domain gets its own visit.
-    $this->hit('www.calligaris.it', '/sofas', $ctx_sofa, '203.0.113.1');
-    $this->hit('calligaris.it', '/sofas', $ctx_sofa, '203.0.113.2');
-    $this->hit('calligaris.com', '/tables', $ctx_table, '203.0.113.1', 'https://calligaris.it/sofas');
+    // Same visitor hits www.example.it then example.it (same canonical host
+    // and visitor hash), plus a second visitor, plus another domain.
+    $this->hit('www.example.it', '/sofas', $ctx_sofa, '203.0.113.1');
+    $this->hit('example.it', '/chairs', $ctx_sofa, '203.0.113.1', 'https://www.example.it/sofas');
+    $this->hit('example.it', '/sofas', $ctx_sofa, '203.0.113.2');
+    $this->hit('example.com', '/tables', $ctx_table, '203.0.113.1', 'https://example.it/sofas');
 
     $report = $this->container->get('cookieless_stats.report');
     $range = new Range(self::DAY, self::DAY);
@@ -125,7 +186,7 @@ class MultiDomainTest extends KernelTestBase {
     // Roll up to daily table and verify stored rows produce identical results.
     $this->container->get('datetime.time')->now = self::T0 + 86400;
     $this->assertSame(1, $this->container->get('cookieless_stats.rollup')->run());
-    $fresh_report = new \Drupal\cookieless_stats\Report(
+    $fresh_report = new Report(
       $this->container->get('database'),
       $this->container->get('config.factory'),
       $this->container->get('datetime.time'),
@@ -138,25 +199,27 @@ class MultiDomainTest extends KernelTestBase {
   /**
    * Asserts expected per-domain and all-domain metrics.
    */
-  protected function assertPerDomainNumbers(\Drupal\cookieless_stats\Report $report, Range $range): void {
+  protected function assertPerDomainNumbers(Report $report, Range $range): void {
     $domains = $report->domains($range);
-    $this->assertSame(['calligaris.it', 'calligaris.com'], array_column($domains, 'dkey'));
-    $this->assertSame(2, $domains[0]['pageviews']);
+    $this->assertSame(['example.it', 'example.com'], array_column($domains, 'dkey'));
+    $this->assertSame(3, $domains[0]['pageviews']);
+    $this->assertSame(2, $domains[0]['visitors']);
+    $this->assertSame(2, $domains[0]['visits']);
     $this->assertSame(1, $domains[1]['pageviews']);
 
     // All domains combined.
-    $this->assertSame(3, $report->totals($range)['pageviews']);
-    $this->assertSame(['/sofas', '/tables'], array_column($report->top($range, 'path'), 'dkey'));
+    $this->assertSame(4, $report->totals($range)['pageviews']);
+    $this->assertSame(['/sofas', '/chairs', '/tables'], array_column($report->top($range, 'path'), 'dkey'));
 
-    // Filtered to calligaris.it.
-    $this->assertSame(2, $report->totals($range, 'total', '', 'calligaris.it')['pageviews']);
-    $this->assertSame(['/sofas'], array_column($report->top($range, 'path', 10, 'pageviews', NULL, NULL, 'calligaris.it'), 'dkey'));
+    // Filtered to example.it.
+    $this->assertSame(3, $report->totals($range, 'total', '', 'example.it')['pageviews']);
+    $this->assertSame(['/sofas', '/chairs'], array_column($report->top($range, 'path', 10, 'pageviews', NULL, NULL, 'example.it'), 'dkey'));
 
-    // Filtered to calligaris.com (with calligaris.it as external referrer).
-    $this->assertSame(1, $report->totals($range, 'total', '', 'calligaris.com')['pageviews']);
-    $this->assertSame(['/tables'], array_column($report->top($range, 'path', 10, 'pageviews', NULL, NULL, 'calligaris.com'), 'dkey'));
-    $refs = $report->top($range, 'referrer', 10, 'visits', NULL, NULL, 'calligaris.com');
-    $this->assertSame(['calligaris.it'], array_column($refs, 'dkey'));
+    // Filtered to example.com (with example.it as external referrer).
+    $this->assertSame(1, $report->totals($range, 'total', '', 'example.com')['pageviews']);
+    $this->assertSame(['/tables'], array_column($report->top($range, 'path', 10, 'pageviews', NULL, NULL, 'example.com'), 'dkey'));
+    $refs = $report->top($range, 'referrer', 10, 'visits', NULL, NULL, 'example.com');
+    $this->assertSame(['example.it'], array_column($refs, 'dkey'));
   }
 
 }

@@ -332,7 +332,7 @@ class TrackerTest extends KernelTestBase {
   }
 
   /**
-   * Tests path normalisation.
+   * Tests path normalization.
    */
   #[DataProvider('pathProvider')]
   public function testNormalizePath(string $input, string $expected): void {
@@ -360,7 +360,7 @@ class TrackerTest extends KernelTestBase {
    * Builds a download beacon request.
    */
   protected function download(string $url, array $overrides = [], string $ua = self::UA): Request {
-    return $this->request($overrides + ['e' => 'd', 'd' => $url, 'p' => '/apps/localhostly'], $ua);
+    return $this->request($overrides + ['e' => 'd', 'd' => $url, 'p' => '/apps/archive'], $ua);
   }
 
   /**
@@ -374,11 +374,11 @@ class TrackerTest extends KernelTestBase {
    * A download beacon writes one download row and no hit or visit.
    */
   public function testDownload(): void {
-    $this->assertTrue($this->record($this->download('https://www.example.com/sites/default/files/apps/localhostly/Localhostly-1.2.zip')));
+    $this->assertTrue($this->record($this->download('https://www.example.com/sites/default/files/apps/archive/Archive-1.2.zip')));
     $this->assertTrue($this->record($this->download('https://github.com/acme/tool/releases/download/v1/tool.zip')));
     $rows = $this->downloads();
     $this->assertCount(2, $rows);
-    $this->assertSame('/sites/default/files/apps/localhostly/localhostly-1.2.zip', $rows[0]->file);
+    $this->assertSame('/sites/default/files/apps/archive/archive-1.2.zip', $rows[0]->file);
     $this->assertSame('github.com/acme/tool/releases/download/v1/tool.zip', $rows[1]->file);
     $this->assertSame(20260311, (int) $rows[0]->day);
     $this->assertSame(32, strlen($rows[0]->visitor));

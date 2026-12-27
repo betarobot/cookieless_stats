@@ -20,13 +20,22 @@ class VisitorHasher {
 
   /**
    * Returns a 32 character hex hash identifying the visitor for today.
+   *
+   * @param \Symfony\Component\HttpFoundation\Request $request
+   *   The request.
+   * @param string|null $host
+   *   Optional resolved canonical host key; defaults to the normalized HTTP
+   *   host of the request.
    */
-  public function hash(Request $request): string {
+  public function hash(Request $request, ?string $host = NULL): string {
+    $resolved_host = $host !== NULL && $host !== ''
+      ? $host
+      : DomainResolver::normalizeHost($request->getHost());
     $data = implode("\n", [
       (string) $request->getClientIp(),
       (string) $request->headers->get('User-Agent', ''),
       (string) $request->headers->get('Accept-Language', ''),
-      $request->getHost(),
+      $resolved_host !== '' ? $resolved_host : $request->getHost(),
     ]);
     return substr(hash_hmac('sha256', $data, $this->salt->current()), 0, 32);
   }

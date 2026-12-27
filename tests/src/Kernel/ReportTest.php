@@ -156,7 +156,7 @@ class ReportTest extends KernelTestBase {
   }
 
   /**
-   * Ranges over 120 days are bucketed by ISO week, labelled by Monday.
+   * Ranges over 120 days are bucketed by ISO week, labeled by Monday.
    */
   public function testWeeklyBuckets(): void {
     // 2025-08-23 (Saturday) to 2026-03-10: 200 days, partial first week.

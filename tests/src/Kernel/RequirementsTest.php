@@ -85,7 +85,7 @@ class RequirementsTest extends KernelTestBase {
   }
 
   /**
-   * The last 7 days of rejections are summarised by reason.
+   * The last 7 days of rejections are summarized by reason.
    */
   public function testFilteredSummary(): void {
     $this->installSchema('cookieless_stats', ['cookieless_stats_rejected']);

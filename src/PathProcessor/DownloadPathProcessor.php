@@ -24,7 +24,7 @@ class DownloadPathProcessor implements InboundPathProcessorInterface {
    * {@inheritdoc}
    */
   public function processInbound($path, Request $request) {
-    if (!str_starts_with($path, '/dl/')) {
+    if (!str_starts_with($path, '/dl/') || $request->query->has('file')) {
       return $path;
     }
     $file = substr($path, 4);

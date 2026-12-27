@@ -180,7 +180,14 @@ class InstallTest extends KernelTestBase {
     $this->container->get('module_handler')->loadInclude('cookieless_stats', 'install');
     // Idempotent when already installed with the new schema.
     cookieless_stats_update_10008();
-    foreach (['cookieless_stats_hit', 'cookieless_stats_visit', 'cookieless_stats_download', 'cookieless_stats_rejected', 'cookieless_stats_daily'] as $table) {
+    $tables = [
+      'cookieless_stats_hit',
+      'cookieless_stats_visit',
+      'cookieless_stats_download',
+      'cookieless_stats_rejected',
+      'cookieless_stats_daily',
+    ];
+    foreach ($tables as $table) {
       $this->assertTrue($schema->fieldExists($table, 'host'), $table);
     }
     $this->assertTrue($schema->indexExists('cookieless_stats_daily', 'host_dim_day'));

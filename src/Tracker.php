@@ -89,9 +89,10 @@ class Tracker {
     }
 
     $config = $this->configFactory->get('cookieless_stats.settings');
+    $host = $this->resolveHost($request);
     $file = NULL;
     if (($data['e'] ?? NULL) === 'd') {
-      $file = is_string($data['d'] ?? NULL) ? $this->downloadKey($data['d'], $request->getHost(), (array) $config->get('download_extensions')) : '';
+      $file = is_string($data['d'] ?? NULL) ? $this->downloadKey($data['d'], $request->getHost(), (array) $config->get('download_extensions'), $host) : '';
       if ($file === '') {
         return FALSE;
       }
@@ -104,7 +105,6 @@ class Tracker {
       return FALSE;
     }
 
-    $host = $this->resolveHost($request);
     $visitor = $this->accept($request, $config, TRUE, $ctx['t'] . ':' . $ctx['k'], ($data['g'] ?? NULL) === 1, $host);
     if ($visitor === NULL) {
       return FALSE;
@@ -126,7 +126,7 @@ class Tracker {
       $visit = ['vid' => 0, 'is_entry' => FALSE];
     }
     else {
-      [$ref_host, $ref_path] = $this->parseReferrer($r, $request->getHost());
+      [$ref_host, $ref_path] = $this->parseReferrer($r, $request->getHost(), $host);
       $device = UserAgent::device($ua);
       $browser = UserAgent::browser($ua);
       $visit = $this->visitResolver->resolve($visitor, $day, $now, $path, $ref_path, $ref_host, $ctx, $device, $browser, $host);
@@ -213,6 +213,8 @@ class Tracker {
    * @param bool $client_signal
    *   Whether the beacon reported a privacy signal the browser exposes to
    *   scripts, in case it did not send the header.
+   * @param string $host
+   *   The resolved canonical host key for the request.
    *
    * @return string|null
    *   The visitor hash, '' for a reduced request, or NULL when the request
@@ -235,7 +237,7 @@ class Tracker {
       return NULL;
     }
     $this->flagPrivateClientIp($request);
-    $visitor = $reduced ? '' : $this->hasher->hash($request);
+    $visitor = $reduced ? '' : $this->hasher->hash($request, $host);
     $limit = (int) $config->get('flood_limit');
     $window = (int) $config->get('flood_window');
     if (!$reduced && !$this->flood->isAllowed('cookieless_stats.hit', $limit, $window, $visitor)) {
@@ -272,6 +274,8 @@ class Tracker {
    *   route. Never the unsigned path, so forged paths cannot grow the table.
    * @param string $reason
    *   One of privacy, ua, headless, headers or flood.
+   * @param string $host
+   *   The resolved canonical host key for the request.
    */
   protected function reject(Request $request, ImmutableConfig $config, string $page, string $reason, string $host = ''): void {
     $window = (int) $config->get('flood_window');
@@ -334,7 +338,7 @@ class Tracker {
   }
 
   /**
-   * Normalises a path: decoded, no query or fragment, lowercase, no slash.
+   * Normalizes a path: decoded, no query or fragment, lowercase, no slash.
    *
    * @return string
    *   The path, or '' when the decoded path is not valid UTF-8.
@@ -369,11 +373,13 @@ class Tracker {
    *   The host of this site.
    * @param string[] $extensions
    *   The tracked file extensions, lowercase, without a dot.
+   * @param string $canonical_host
+   *   Optional resolved canonical host of this site (for domain aliases).
    *
    * @return string
    *   The key, or '' when the URL is not a tracked download.
    */
-  public static function downloadKey(string $url, string $site_host, array $extensions): string {
+  public static function downloadKey(string $url, string $site_host, array $extensions, string $canonical_host = ''): string {
     if (!$extensions || !mb_check_encoding($url, 'UTF-8')) {
       return '';
     }
@@ -381,16 +387,25 @@ class Tracker {
     if (!is_array($parts) || !in_array(strtolower($parts['scheme'] ?? ''), ['http', 'https'], TRUE) || ($parts['host'] ?? '') === '') {
       return '';
     }
+    $raw_host = (string) $parts['host'];
+    if (preg_match('/[\x00-\x20\x7F]/', $raw_host)) {
+      return '';
+    }
     $path = self::normalizePath($parts['path'] ?? '/');
     $extension = strtolower(pathinfo($path, PATHINFO_EXTENSION));
     if ($extension === '' || !in_array($extension, $extensions, TRUE)) {
       return '';
     }
-    $host = self::stripWww(mb_strtolower($parts['host']));
-    if ($host === self::stripWww(mb_strtolower($site_host))) {
+    $host = DomainResolver::normalizeHost($raw_host);
+    if ($host === '') {
+      return '';
+    }
+    $own_host = DomainResolver::normalizeHost($site_host);
+    $own_canonical = $canonical_host !== '' ? DomainResolver::normalizeHost($canonical_host) : '';
+    if ($host === $own_host || ($own_canonical !== '' && $host === $own_canonical)) {
       return $path;
     }
-    return mb_substr($host . $path, 0, 255);
+    return rtrim(mb_substr($host . $path, 0, 255));
   }
 
   /**
@@ -409,11 +424,18 @@ class Tracker {
   /**
    * Splits a referrer URL into host and internal path.
    *
+   * @param string $referrer
+   *   The raw referrer URL.
+   * @param string $site_host
+   *   The HTTP host of the current request.
+   * @param string $canonical_host
+   *   Optional resolved canonical host of this site (for domain aliases).
+   *
    * @return string[]
    *   The referrer host ('' for direct, '(internal)' for the same site) and
    *   the internal referrer path ('' unless internal).
    */
-  protected function parseReferrer(string $referrer, string $site_host): array {
+  protected function parseReferrer(string $referrer, string $site_host, string $canonical_host = ''): array {
     if ($referrer === '' || !mb_check_encoding($referrer, 'UTF-8')) {
       return ['', ''];
     }
@@ -421,22 +443,20 @@ class Tracker {
     if (!is_array($parts) || !in_array(strtolower($parts['scheme'] ?? ''), ['http', 'https'], TRUE)) {
       return ['', ''];
     }
-    $host = (string) ($parts['host'] ?? '');
-    if ($host === '' || preg_match('/[\x00-\x20\x7F]/', $host)) {
+    $raw_host = (string) ($parts['host'] ?? '');
+    if ($raw_host === '' || preg_match('/[\x00-\x20\x7F]/', $raw_host)) {
       return ['', ''];
     }
-    $host = self::stripWww(mb_strtolower($host));
-    if ($host === self::stripWww(mb_strtolower($site_host))) {
+    $host = DomainResolver::normalizeHost($raw_host);
+    if ($host === '') {
+      return ['', ''];
+    }
+    $own_host = DomainResolver::normalizeHost($site_host);
+    $own_canonical = $canonical_host !== '' ? DomainResolver::normalizeHost($canonical_host) : '';
+    if ($host === $own_host || ($own_canonical !== '' && $host === $own_canonical)) {
       return ['(internal)', self::normalizePath($parts['path'] ?? '/')];
     }
-    return [mb_substr($host, 0, 255), ''];
-  }
-
-  /**
-   * Removes a leading "www." from a host.
-   */
-  protected static function stripWww(string $host): string {
-    return str_starts_with($host, 'www.') ? substr($host, 4) : $host;
+    return [rtrim(mb_substr($host, 0, 255)), ''];
   }
 
 }

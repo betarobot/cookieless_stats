@@ -141,11 +141,15 @@ class Aggregator {
       ->condition('d.day', $day)
       ->execute();
     foreach ($result as $download) {
-      $host = (string) $download->host;
-      $groups[$host][$download->file]['count'] = ($groups[$host][$download->file]['count'] ?? 0) + 1;
-      $groups[$host][$download->file]['visitors'] ??= [];
+      $host = rtrim((string) $download->host);
+      $file = rtrim((string) $download->file);
+      if ($file === '') {
+        continue;
+      }
+      $groups[$host][$file]['count'] = ($groups[$host][$file]['count'] ?? 0) + 1;
+      $groups[$host][$file]['visitors'] ??= [];
       if ($download->visitor !== '') {
-        $groups[$host][$download->file]['visitors'][$download->visitor] = TRUE;
+        $groups[$host][$file]['visitors'][$download->visitor] = TRUE;
       }
     }
     $rows = [];
@@ -247,9 +251,13 @@ class Aggregator {
       ->condition('v.day', $day)
       ->execute();
     foreach ($result as $visit) {
-      $host = (string) $visit->host;
-      $referrer = $visit->referrer_host === '' ? '(direct)' : $visit->referrer_host;
-      $keys = ['device' => $visit->device, 'browser' => $visit->browser];
+      $host = rtrim((string) $visit->host);
+      $ref_host = rtrim((string) $visit->referrer_host);
+      $referrer = $ref_host === '' ? '(direct)' : $ref_host;
+      $keys = [
+        'device' => rtrim((string) $visit->device),
+        'browser' => rtrim((string) $visit->browser),
+      ];
       if ($referrer !== '(internal)') {
         $keys['referrer'] = $referrer;
       }

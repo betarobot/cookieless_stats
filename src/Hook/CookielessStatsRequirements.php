@@ -105,7 +105,7 @@ class CookielessStatsRequirements {
   }
 
   /**
-   * Summarises the last 7 days of filtered requests by reason.
+   * Summarizes the last 7 days of filtered requests by reason.
    *
    * @return string|null
    *   The summary, or NULL before update 10003 created the table.

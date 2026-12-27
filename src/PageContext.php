@@ -13,8 +13,10 @@ use Drupal\Core\Routing\RouteMatchInterface;
 class PageContext {
 
   /**
-   * Pattern of a page type: core's node, view, term and route, or one that a
-   * hook_cookieless_stats_page_context_alter() implementation adds.
+   * Pattern of a valid page type machine name.
+   *
+   * Matches core's node, view, term and route, or a custom type added via
+   * hook_cookieless_stats_page_context_alter().
    */
   public const TYPE_PATTERN = '/^[a-z][a-z0-9_]{0,15}$/';
 

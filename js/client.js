@@ -8,23 +8,33 @@
  * the page visible for a while.
  */
 
+// Attach tracking behavior once per document.
 ((Drupal, drupalSettings, once) => {
   /**
    * Posts a JSON body to the endpoint, surviving page unload.
+   *
+   * @param {string} endpoint
+   *   Beacon endpoint URL.
+   * @param {Object} data
+   *   Payload to serialize as JSON.
    */
   function send(endpoint, data) {
     const body = JSON.stringify(data);
-    if (navigator.sendBeacon) {
-      navigator.sendBeacon(endpoint, new Blob([body], { type: 'application/json' }));
+    if (
+      navigator.sendBeacon &&
+      navigator.sendBeacon(
+        endpoint,
+        new Blob([body], { type: 'application/json' }),
+      )
+    ) {
+      return;
     }
-    else {
-      fetch(endpoint, {
-        method: 'POST',
-        body,
-        keepalive: true,
-        headers: { 'Content-Type': 'application/json' },
-      }).catch(() => {});
-    }
+    fetch(endpoint, {
+      method: 'POST',
+      body,
+      keepalive: true,
+      headers: { 'Content-Type': 'application/json' },
+    }).catch(() => {});
   }
 
   /**
@@ -38,6 +48,9 @@
    * Engaged means a scroll, pointer, touch or key event, or the page having
    * been visible for ENGAGED_MS in total. The timer pauses while the page is
    * hidden, so a background tab does not count by itself.
+   *
+   * @param {Function} callback
+   *   Callback invoked once engagement is detected.
    */
   function whenEngaged(callback) {
     const events = ['pointerdown', 'keydown', 'scroll', 'touchstart'];
@@ -46,6 +59,7 @@
     let started = 0;
     let timer = null;
     let done = false;
+    let onVisibility = null;
 
     function pause() {
       if (timer !== null) {
@@ -60,7 +74,9 @@
       }
       done = true;
       pause();
-      events.forEach((name) => window.removeEventListener(name, finish, options));
+      events.forEach((name) =>
+        window.removeEventListener(name, finish, options),
+      );
       document.removeEventListener('visibilitychange', onVisibility);
       callback();
     }
@@ -70,14 +86,13 @@
         timer = setTimeout(finish, Math.max(0, remaining));
       }
     }
-    function onVisibility() {
+    onVisibility = () => {
       if (document.hidden) {
         pause();
-      }
-      else {
+      } else {
         resume();
       }
-    }
+    };
 
     events.forEach((name) => window.addEventListener(name, finish, options));
     document.addEventListener('visibilitychange', onVisibility);
@@ -88,12 +103,14 @@
 
   /**
    * Runs the callback now, or once a prerendered page is shown.
+   *
+   * @param {Function} callback
+   *   Callback invoked once the document is shown.
    */
   function whenShown(callback) {
     if (document.prerendering) {
       document.addEventListener('prerenderingchange', callback, { once: true });
-    }
-    else {
+    } else {
       callback();
     }
   }
@@ -105,7 +122,9 @@
         if (!settings) {
           return;
         }
-        const signal = navigator.globalPrivacyControl === true || navigator.doNotTrack === '1';
+        const signal =
+          navigator.globalPrivacyControl === true ||
+          navigator.doNotTrack === '1';
         if (signal && settings.ps === 'exclude') {
           return;
         }
@@ -126,8 +145,7 @@
         whenShown(() => {
           if (settings.eng) {
             whenEngaged(sendPageView);
-          }
-          else {
+          } else {
             sendPageView();
           }
         });
@@ -136,25 +154,37 @@
         if (!extensions.length) {
           return;
         }
-        const escaped = extensions.map((ext) => String(ext).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+        const escaped = extensions.map((ext) =>
+          String(ext).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+        );
         const pattern = new RegExp(`\\.(${escaped.join('|')})$`, 'i');
         const onClick = (event) => {
-          const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+          const target =
+            event.target instanceof Element
+              ? event.target
+              : event.target?.parentElement;
+          const link = target ? target.closest('a[href]') : null;
           if (!link) {
             return;
           }
           let url;
           try {
             url = new URL(link.href, window.location.href);
-          }
-          catch (e) {
+          } catch {
             return;
           }
-          if ((url.protocol !== 'https:' && url.protocol !== 'http:') || !pattern.test(url.pathname)) {
+          if (
+            (url.protocol !== 'https:' && url.protocol !== 'http:') ||
+            !pattern.test(url.pathname)
+          ) {
             return;
           }
-          // The download route counts these itself.
-          if (settings.dlr && url.origin === window.location.origin && url.pathname.startsWith(settings.dlr)) {
+          // The download route counts these itself (both language-prefixed and root /dl/).
+          if (
+            url.origin === window.location.origin &&
+            ((settings.dlr && url.pathname.startsWith(settings.dlr)) ||
+              (settings.dlb && url.pathname.startsWith(settings.dlb)))
+          ) {
             return;
           }
           send(settings.endpoint, {
@@ -166,12 +196,24 @@
             ...reduced,
           });
         };
-        document.addEventListener('click', onClick, true);
-        document.addEventListener('auxclick', (event) => {
-          if (event.button === 1) {
-            onClick(event);
-          }
-        }, true);
+        document.addEventListener(
+          'click',
+          (event) => {
+            if (event.button === 0) {
+              onClick(event);
+            }
+          },
+          true,
+        );
+        document.addEventListener(
+          'auxclick',
+          (event) => {
+            if (event.button === 1) {
+              onClick(event);
+            }
+          },
+          true,
+        );
       });
     },
   };

@@ -129,8 +129,15 @@ class LabelResolver {
           $displays = $view->get('display');
           $display_title = $displays[$display_id]['display_title'] ?? $display_id;
           $detail = $args !== ''
-            ? (string) $this->t('Display: @title (@id, args: @args)', ['@title' => $display_title, '@id' => "$view_id:$display_id", '@args' => $args])
-            : (string) $this->t('Display: @title (@id)', ['@title' => $display_title, '@id' => "$view_id:$display_id"]);
+            ? (string) $this->t('Display: @title (@id, args: @args)', [
+              '@title' => $display_title,
+              '@id' => "$view_id:$display_id",
+              '@args' => $args,
+            ])
+            : (string) $this->t('Display: @title (@id)', [
+              '@title' => $display_title,
+              '@id' => "$view_id:$display_id",
+            ]);
         }
         else {
           $detail = $dkey;
@@ -268,8 +275,8 @@ class LabelResolver {
       'term_bundle' => 'taxonomy_vocabulary',
     ];
     foreach ($ids as $kind => $kind_ids) {
-      $entity_type = $storage_ids[$kind] ?? NULL;
-      if ($entity_type && $this->entityTypeManager->hasDefinition($entity_type)) {
+      $entity_type = $storage_ids[$kind];
+      if ($this->entityTypeManager->hasDefinition($entity_type)) {
         $entities[$kind] = $this->entityTypeManager->getStorage($entity_type)
           ->loadMultiple(array_unique($kind_ids));
       }
@@ -577,8 +584,9 @@ class LabelResolver {
   }
 
   /**
-   * Resolves a bundle key such as node:article, term:tags, view:blog or
-   * route:user.
+   * Resolves a bundle key.
+   *
+   * Supports keys such as node:article, term:tags, view:blog or route:user.
    */
   protected function bundleLabel(string $type, string $key, array $entities): array {
     if ($type === 'route') {
@@ -601,7 +609,11 @@ class LabelResolver {
       default => (string) $this->t('View'),
     };
     if (!$entity) {
-      return ['label' => (string) $this->t('@type @key (deleted)', ['@type' => $type, '@key' => $key]), 'kind' => $bundle_kind, 'url' => NULL];
+      return [
+        'label' => (string) $this->t('@type @key (deleted)', ['@type' => $type, '@key' => $key]),
+        'kind' => $bundle_kind,
+        'url' => NULL,
+      ];
     }
     return ['label' => (string) $entity->label(), 'kind' => $bundle_kind, 'url' => NULL];
   }
@@ -638,8 +650,9 @@ class LabelResolver {
   }
 
   /**
-   * Turns a routed Url into its page key (node:N, term:N, view:id:display or
-   * route:name).
+   * Turns a routed Url into its page key.
+   *
+   * Produces keys such as node:N, term:N, view:id:display or route:name.
    */
   protected function urlToPageKey(Url $url): ?string {
     if (!$url->isRouted()) {

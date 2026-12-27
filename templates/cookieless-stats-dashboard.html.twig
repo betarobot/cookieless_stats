@@ -22,7 +22,7 @@
   {% endif %}
   <div class="cls-kpis">
     {% for kpi in kpis %}
-      <div class="cls-kpi" title="{{ kpi.description }}">
+      <div class="cls-kpi"{% if kpi.description %} title="{{ kpi.description }}"{% endif %}>
         <div class="cls-kpi__label">{{ kpi.label }}</div>
         <div class="cls-kpi__value">{{ kpi.value }}</div>
         <div class="cls-kpi__change {{ kpi.change_class }}">{{ kpi.change }}</div>

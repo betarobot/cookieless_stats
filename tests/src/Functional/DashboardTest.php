@@ -189,6 +189,8 @@ class DashboardTest extends BrowserTestBase {
     $this->drupalGet('/admin/reports/cookieless-stats');
     $this->assertSession()->statusCodeEquals(200);
     $this->assertSession()->pageTextNotContains('No data');
+    // Default 30d preset is marked active with aria-current.
+    $this->assertSession()->elementExists('css', '.cls-picker a.is-active[aria-current="true"][href*="range=30d"]');
     // The title is escaped in the URL subtitle, never rendered as markup.
     $this->assertSession()->responseContains('My &lt;b&gt;Great&lt;/b&gt; Post');
     $this->assertSession()->responseNotContains('<b>Great</b>');
@@ -466,9 +468,9 @@ class DashboardTest extends BrowserTestBase {
     $this->drupalCreateContentType(['type' => 'article', 'name' => 'Article']);
     $it = $this->drupalCreateNode(['type' => 'article', 'title' => 'Italian Sofa']);
     $us = $this->drupalCreateNode(['type' => 'article', 'title' => 'US Table']);
-    $this->hit(['t' => 'node', 'k' => (string) $it->id(), 'b' => 'article'], '/sofas', '203.0.113.5', 'calligaris.it');
-    $this->hit(['t' => 'node', 'k' => (string) $it->id(), 'b' => 'article'], '/sofas', '203.0.113.6', 'calligaris.it');
-    $this->hit(['t' => 'node', 'k' => (string) $us->id(), 'b' => 'article'], '/tables', '203.0.113.7', 'calligaris.com');
+    $this->hit(['t' => 'node', 'k' => (string) $it->id(), 'b' => 'article'], '/sofas', '203.0.113.5', 'example.it');
+    $this->hit(['t' => 'node', 'k' => (string) $it->id(), 'b' => 'article'], '/sofas', '203.0.113.6', 'example.it');
+    $this->hit(['t' => 'node', 'k' => (string) $us->id(), 'b' => 'article'], '/tables', '203.0.113.7', 'example.com');
 
     $this->drupalLogin($this->drupalCreateUser(['view cookieless stats', 'access content']));
     $this->drupalGet('/admin/reports/cookieless-stats');
@@ -476,17 +478,17 @@ class DashboardTest extends BrowserTestBase {
     // Domain switcher and Domains card appear on multi-domain sites.
     $this->assertSession()->elementExists('css', 'ul.cls-domains');
     $this->assertSession()->linkExists('All domains');
-    $this->assertSession()->elementExists('xpath', '//section[h2[text()="Domains"]]//a[text()="calligaris.it"]');
-    $this->assertSession()->elementExists('xpath', '//section[h2[text()="Domains"]]//a[text()="calligaris.com"]');
+    $this->assertSession()->elementExists('xpath', '//section[h2[text()="Domains"]]//a[text()="example.it"]');
+    $this->assertSession()->elementExists('xpath', '//section[h2[text()="Domains"]]//a[text()="example.com"]');
     $this->assertSession()->elementTextEquals('xpath', '(//div[@class="cls-kpi"])[3]/div[@class="cls-kpi__value"]', '3');
 
-    // Filtering to calligaris.it isolates KPIs, Top URLs, and drill-down links.
-    $this->drupalGet('/admin/reports/cookieless-stats', ['query' => ['domain' => 'calligaris.it']]);
+    // Filtering to example.it isolates KPIs, Top URLs, and drill-down links.
+    $this->drupalGet('/admin/reports/cookieless-stats', ['query' => ['domain' => 'example.it']]);
     $this->assertSession()->statusCodeEquals(200);
     $this->assertSession()->elementTextEquals('xpath', '(//div[@class="cls-kpi"])[3]/div[@class="cls-kpi__value"]', '2');
     $this->assertSession()->linkExists('/sofas');
     $this->assertSession()->linkNotExists('/tables');
-    $this->assertSession()->elementExists('xpath', '//a[text()="/sofas"][contains(@href, "domain=calligaris.it")]');
+    $this->assertSession()->elementExists('xpath', '//a[text()="/sofas"][contains(@href, "domain=example.it")]');
     $this->assertSession()->elementNotExists('xpath', '//section[h2[text()="Domains"]]');
   }
 

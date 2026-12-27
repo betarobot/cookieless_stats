@@ -73,6 +73,12 @@ class VisitorHasherTest extends KernelTestBase {
     $first = $this->hash($this->request());
     $this->assertMatchesRegularExpression('/^[0-9a-f]{32}$/', $first);
     $this->assertSame($first, $this->hash($this->request()));
+    $www = Request::create('http://www.example.com/', 'GET', [], [], [], [
+      'REMOTE_ADDR' => '203.0.113.5',
+      'HTTP_USER_AGENT' => 'Mozilla/5.0',
+      'HTTP_ACCEPT_LANGUAGE' => 'en-US',
+    ]);
+    $this->assertSame($first, $this->hash($www));
   }
 
   /**

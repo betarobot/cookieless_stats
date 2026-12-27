@@ -41,6 +41,7 @@ class PageAttachments {
     $attachments['#cache']['contexts'][] = 'user.roles';
     $attachments['#cache']['contexts'][] = 'url.path';
     $attachments['#cache']['tags'][] = 'config:cookieless_stats.settings';
+    $attachments['#cache']['tags'][] = 'config:system.site';
 
     if ($this->adminContext->isAdminRoute() || $this->isErrorPage()) {
       return;
@@ -67,16 +68,22 @@ class PageAttachments {
       ->addCacheableDependency($download_url);
     $cache->applyTo($attachments);
 
-    $attachments['#attached']['library'][] = 'cookieless_stats/beacon';
-    $attachments['#attached']['drupalSettings']['cookielessStats'] = [
+    $dlr = $download_url->getGeneratedUrl() . '/';
+    $base_dlr = ($this->requestStack?->getCurrentRequest()?->getBasePath() ?? '') . '/dl/';
+    $settings = [
       'endpoint' => $endpoint_url->getGeneratedUrl(),
       'ctx' => $json,
       'sig' => $this->pageContext->sign($json),
       'ps' => (string) $config->get('privacy_signals'),
       'eng' => (bool) $config->get('require_engagement'),
       'dl' => array_values((array) $config->get('download_extensions')),
-      'dlr' => $download_url->getGeneratedUrl() . '/',
+      'dlr' => $dlr,
     ];
+    if ($base_dlr !== $dlr) {
+      $settings['dlb'] = $base_dlr;
+    }
+    $attachments['#attached']['library'][] = 'cookieless_stats/beacon';
+    $attachments['#attached']['drupalSettings']['cookielessStats'] = $settings;
   }
 
   /**
@@ -91,7 +98,7 @@ class PageAttachments {
       return TRUE;
     }
     $route_name = (string) $request->attributes->get('_route', '');
-    return in_array($route_name, ['system.401', 'system.403', 'system.404'], TRUE);
+    return in_array($route_name, LabelResolver::UNLINKED_ROUTES, TRUE);
   }
 
 }

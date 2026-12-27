@@ -7,6 +7,7 @@ use Drupal\Core\Cache\CacheTagsInvalidatorInterface;
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Database\Connection;
 use Drupal\Core\Database\IntegrityConstraintViolationException;
+use Drupal\Core\Lock\LockBackendInterface;
 
 /**
  * Rolls raw rows up into daily aggregates, keeps counters fresh and prunes.
@@ -19,6 +20,11 @@ class Rollup {
   public const REJECTED_RETENTION_DAYS = 90;
 
   /**
+   * Lock name preventing concurrent daily rollups.
+   */
+  public const LOCK_NAME = 'cookieless_stats.rollup';
+
+  /**
    * Constructs a Rollup.
    */
   public function __construct(
@@ -27,6 +33,7 @@ class Rollup {
     protected TimeInterface $time,
     protected Aggregator $aggregator,
     protected CacheTagsInvalidatorInterface $cacheTagsInvalidator,
+    protected ?LockBackendInterface $lock = NULL,
   ) {}
 
   /**
@@ -73,16 +80,28 @@ class Rollup {
    *   The number of days rolled.
    */
   public function run(int $budgetSeconds = 5, int $maxDays = 31): int {
-    $start = microtime(TRUE);
-    $rolled = 0;
-    foreach ($this->pendingDays() as $day) {
-      if ($rolled >= $maxDays || ($rolled > 0 && microtime(TRUE) - $start >= $budgetSeconds)) {
-        break;
-      }
-      $this->rollupDay($day);
-      $rolled++;
+    $pending = $this->pendingDays();
+    if (!$pending) {
+      return 0;
     }
-    return $rolled;
+    if ($this->lock && !$this->lock->acquire(self::LOCK_NAME, max(30.0, (float) $budgetSeconds + 10.0))) {
+      return 0;
+    }
+    try {
+      $start = microtime(TRUE);
+      $rolled = 0;
+      foreach ($pending as $day) {
+        if ($rolled >= $maxDays || ($rolled > 0 && microtime(TRUE) - $start >= $budgetSeconds)) {
+          break;
+        }
+        $this->rollupDay($day);
+        $rolled++;
+      }
+      return $rolled;
+    }
+    finally {
+      $this->lock?->release(self::LOCK_NAME);
+    }
   }
 
   /**
@@ -93,6 +112,7 @@ class Rollup {
     $transaction = $this->database->startTransaction();
     $this->database->delete('cookieless_stats_daily')->condition('day', $day)->execute();
     foreach (array_chunk($rows, 500) as $chunk) {
+      $savepoint = $this->database->startTransaction();
       try {
         $insert = $this->database->insert('cookieless_stats_daily')
           ->fields(['day', 'host', 'dim', 'dkey', 'pageviews', 'visitors', 'visits', 'entries', 'exits']);
@@ -100,11 +120,16 @@ class Rollup {
           $insert->values(['day' => $day] + $row);
         }
         $insert->execute();
+        if (method_exists($savepoint, 'commitOrRelease')) {
+          $savepoint->commitOrRelease();
+        }
+        unset($savepoint);
       }
       catch (IntegrityConstraintViolationException) {
-        // Two distinct PHP keys (for example differing only by Unicode
-        // accent equivalence under a DB collation) mapped to the same primary
-        // key: merge the chunk row by row so rollup never gets stuck.
+        // Roll back the chunk savepoint first so PostgreSQL does not abort the
+        // outer transaction when two distinct PHP keys collide under a DB
+        // collation, then merge the chunk row by row.
+        $savepoint->rollBack();
         foreach ($chunk as $row) {
           $key = [
             'day' => $day,
@@ -129,6 +154,9 @@ class Rollup {
             ->execute();
         }
       }
+    }
+    if (method_exists($transaction, 'commitOrRelease')) {
+      $transaction->commitOrRelease();
     }
     unset($transaction);
   }

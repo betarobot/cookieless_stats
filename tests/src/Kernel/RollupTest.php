@@ -3,6 +3,8 @@
 namespace Drupal\Tests\cookieless_stats\Kernel;
 
 use Drupal\cookieless_stats\Aggregator;
+use Drupal\cookieless_stats\Rollup;
+use Drupal\cookieless_stats\Tracker;
 use Drupal\Core\DependencyInjection\ContainerBuilder;
 use Drupal\KernelTests\KernelTestBase;
 use PHPUnit\Framework\Attributes\Group;
@@ -512,8 +514,8 @@ class RollupTest extends KernelTestBase {
    * Trailing spaces in normalized or legacy raw paths never collide on rollup.
    */
   public function testTrailingSpacePathsMerge(): void {
-    $this->assertSame('/news/item', \Drupal\cookieless_stats\Tracker::normalizePath('/news/item%20'));
-    $this->assertSame('/news/item', \Drupal\cookieless_stats\Tracker::normalizePath('/news/item%20/'));
+    $this->assertSame('/news/item', Tracker::normalizePath('/news/item%20'));
+    $this->assertSame('/news/item', Tracker::normalizePath('/news/item%20/'));
 
     $db = $this->container->get('database');
     foreach (['/news/item', '/news/item '] as $i => $path) {
@@ -521,7 +523,7 @@ class RollupTest extends KernelTestBase {
         'ts' => self::T0 + $i,
         'day' => self::DAY,
         'hour' => 12,
-        'host' => 'acsh.org',
+        'host' => 'example.org',
         'visitor' => str_repeat((string) ($i + 1), 32),
         'vid' => $i + 1,
         'path' => $path,
@@ -536,6 +538,27 @@ class RollupTest extends KernelTestBase {
     $rows = $this->daily();
     $this->assertSame([2, 2, 2, 2, 2], $rows['path:/news/item']);
     $this->assertSame([2, 2, 2, 2, 2], $rows['page_path:node:99|/news/item']);
+  }
+
+  /**
+   * Concurrent rollup attempts yield cleanly when the rollup lock is held.
+   */
+  public function testRollupSkipsWhenLocked(): void {
+    $this->seed();
+    $this->tomorrow();
+    $lock = $this->createMock('Drupal\Core\Lock\LockBackendInterface');
+    $lock->expects($this->once())->method('acquire')->with(Rollup::LOCK_NAME)->willReturn(FALSE);
+    $lock->expects($this->never())->method('release');
+    $rollup = new Rollup(
+      $this->container->get('database'),
+      $this->container->get('config.factory'),
+      $this->container->get('datetime.time'),
+      $this->container->get('cookieless_stats.aggregator'),
+      $this->container->get('cache_tags.invalidator'),
+      $lock,
+    );
+    $this->assertSame(0, $rollup->run());
+    $this->assertSame([self::DAY], $rollup->pendingDays());
   }
 
 }

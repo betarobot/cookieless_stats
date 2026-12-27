@@ -35,9 +35,9 @@
 
 .cls-chart svg {
   display: block;
+  overflow: visible;
   width: 100%;
   height: auto;
-  overflow: visible;
 }
 
 .cls-chart--heatmap svg {
@@ -87,21 +87,23 @@
 
 .cls-bar-link {
   cursor: pointer;
+  outline: none;
 }
 
 .cls-bar-link:hover .cls-text,
-.cls-bar-link:focus .cls-text {
+.cls-bar-link:focus-visible .cls-text {
   fill: var(--cls-series-1);
 }
 
 .cls-bar-link:hover .cls-bar,
-.cls-bar-link:focus .cls-bar {
+.cls-bar-link:focus-visible .cls-bar {
   fill-opacity: 0.85;
 }
 
-.cls-point:focus,
-.cls-bar:focus,
-.cls-cell:focus {
+.cls-point:focus-visible,
+.cls-bar:focus-visible,
+.cls-cell:focus-visible,
+.cls-bar-link:focus-visible .cls-bar {
   outline: 2px solid var(--cls-text);
   outline-offset: 1px;
 }
@@ -140,17 +142,17 @@
 
 .cls-data {
   margin-top: 0.375rem;
-  font-size: var(--cls-font-xs);
   color: var(--cls-muted);
+  font-size: var(--cls-font-xs);
 }
 
 .cls-data summary {
   display: inline-block;
   padding: 0;
+  cursor: pointer;
   border: 0;
   background: none;
   box-shadow: none;
-  cursor: pointer;
 }
 
 .cls-tooltip {
@@ -158,11 +160,11 @@
   z-index: 1000;
   max-width: 20em;
   padding: 0.25em 0.5em;
+  pointer-events: none;
+  color: var(--cls-tooltip-fg);
   border-radius: 4px;
   background: var(--cls-tooltip-bg);
-  color: var(--cls-tooltip-fg);
   font-size: var(--cls-font-xs);
-  pointer-events: none;
 }
 
 .cls-tooltip[hidden] {
@@ -173,11 +175,11 @@
 .cls-dashboard .cls-context {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.375rem 0.75rem;
   align-items: center;
   margin: 0 0 0.75rem;
-  font-size: var(--cls-font-s);
   color: var(--cls-muted);
+  font-size: var(--cls-font-s);
+  gap: 0.375rem 0.75rem;
 }
 
 .cls-context .cls-kind {
@@ -203,19 +205,19 @@
 
 .cls-picker .item-list ul {
   display: inline-flex;
+  overflow: hidden;
   margin: 0;
   padding: 0;
   list-style: none;
   border: 1px solid var(--cls-grid);
   border-radius: var(--cls-radius);
-  overflow: hidden;
   background: var(--cls-card-bg);
 }
 
 .cls-picker .item-list ul li {
-  list-style: none;
   margin: 0;
   padding: 0;
+  list-style: none;
 }
 
 .cls-picker li + li {
@@ -225,18 +227,18 @@
 .cls-picker li a {
   display: block;
   padding: 0.375rem 0.875rem;
+  text-decoration: none;
   font-size: var(--cls-font-s);
   line-height: 1.4;
-  text-decoration: none;
 }
 
 .cls-picker li a:hover,
-.cls-picker li a:focus {
-  background: var(--gin-color-primary-light, rgb(0 0 0 / 5%));
+.cls-picker li a:focus-visible {
+  background: var(--gin-color-primary-light, rgb(0, 0, 0, 0.05));
 }
 
 .cls-picker .is-active {
-  background: var(--gin-color-primary-light, rgb(0 0 0 / 5%));
+  background: var(--gin-color-primary-light, rgb(0, 0, 0, 0.05));
   font-weight: 600;
 }
 
@@ -262,10 +264,10 @@
   height: 2.25rem;
   margin: 0;
   padding: 0 0.5rem;
+  color: var(--cls-text);
   border: 1px solid var(--cls-grid);
   border-radius: var(--cls-radius);
   background: var(--cls-card-bg);
-  color: var(--cls-text);
   font-size: var(--cls-font-s);
 }
 
@@ -276,21 +278,21 @@
 /* KPIs: one strip with dividers instead of separate boxes. */
 .cls-kpis {
   display: grid;
+  overflow: hidden;
   grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
-  gap: 1px;
   margin: 0 0 0.5rem;
   border: 1px solid var(--cls-grid);
   border-radius: var(--cls-radius);
   background: var(--cls-grid);
-  overflow: hidden;
+  gap: 1px;
 }
 
 .cls-kpi {
   display: grid;
   grid-template-columns: auto 1fr;
   align-items: baseline;
-  column-gap: 0.5rem;
   padding: 0.625rem 1rem;
+  column-gap: 0.5rem;
   background: var(--cls-card-bg);
 }
 
@@ -337,9 +339,9 @@
  * The wide Traffic line chart spans the full width above the columns.
  */
 .cls-dashboard > .cls-sections {
+  margin-block-start: 1rem;
   columns: 2 26rem;
   column-gap: 1rem;
-  margin-block-start: 1rem;
 }
 
 .cls-section {
@@ -360,8 +362,9 @@
 @supports (grid-template-rows: masonry) {
   .cls-dashboard > .cls-sections {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(max(26rem, 45%), 1fr));
+    /* stylelint-disable-next-line declaration-property-value-no-unknown */
     grid-template-rows: masonry;
+    grid-template-columns: repeat(auto-fit, minmax(max(26rem, 45%), 1fr));
     gap: 1rem;
     align-items: start;
     columns: unset;
@@ -441,16 +444,16 @@
 .cls-section th,
 .cls-section td {
   padding: 0.4375rem 0.5rem;
-  line-height: 1.4;
   vertical-align: middle;
+  line-height: 1.4;
 }
 
 .cls-section th {
-  border-bottom: 1px solid var(--cls-grid);
+  white-space: nowrap;
   color: var(--cls-muted);
+  border-bottom: 1px solid var(--cls-grid);
   font-size: var(--cls-font-xs);
   font-weight: 500;
-  white-space: nowrap;
 }
 
 .cls-section td {
@@ -482,13 +485,16 @@
 }
 
 .cls-section a.cls-open {
-  color: var(--cls-muted);
-  text-decoration: none;
+  display: inline-block;
+  text-align: center;
   white-space: nowrap;
+  text-decoration: none;
+  color: var(--cls-muted);
+  min-inline-size: 1.5rem;
 }
 
 .cls-section a.cls-open:hover,
-.cls-section a.cls-open:focus {
+.cls-section a.cls-open:focus-visible {
   color: var(--cls-series-1);
 }
 
@@ -497,13 +503,13 @@
   display: inline-block;
   margin-left: 0.25em;
   padding: 0 0.45em;
+  vertical-align: 0.05em;
+  white-space: nowrap;
+  color: var(--cls-muted);
   border: 1px solid var(--cls-grid);
   border-radius: 0.25rem;
-  color: var(--cls-muted);
   font-size: 0.8em;
   line-height: 1.5;
-  white-space: nowrap;
-  vertical-align: 0.05em;
 }
 
 .cls-section .cls-sub {
@@ -521,10 +527,10 @@
 
 .cls-inline-bar {
   display: block;
-  height: 0.375rem;
   min-width: 1px;
-  background: var(--cls-series-1);
+  height: 0.375rem;
   border-radius: 2px;
+  background: var(--cls-series-1);
 }
 
 .cls-section .cls-chart table {
