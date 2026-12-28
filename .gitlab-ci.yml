@@ -7,6 +7,25 @@ include:
       - '/includes/include.drupalci.workflows.yml'
 
 variables:
-  # Drupal 11 is tested by default; also test the previous minor and Drupal 12.
+  # Drupal 11 is tested by default; the previous minor also runs every time.
   OPT_IN_TEST_PREVIOUS_MINOR: 1
+  _AUTORUN_PREVIOUS_MINOR: 'all'
+  # Core's development branch, started by hand as an early warning.
   OPT_IN_TEST_NEXT_MAJOR: 1
+
+# The template's "next major" jobs follow core's development branch, so test
+# the released Drupal 12 separately. These jobs are not allowed to fail.
+composer (drupal 12):
+  extends: .composer-base
+  variables:
+    PHP_VERSION: '8.5'
+    DRUPAL_CORE: '~12.0'
+    IGNORE_PROJECT_DRUPAL_CORE_VERSION: 1
+
+phpunit (drupal 12):
+  extends: phpunit
+  needs: ['composer (drupal 12)']
+
+phpstan (drupal 12):
+  extends: phpstan
+  needs: ['composer (drupal 12)']
