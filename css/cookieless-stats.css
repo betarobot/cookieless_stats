@@ -263,8 +263,8 @@
 }
 
 .cls-picker .is-active {
-  background: var(--gin-color-primary-light, var(--admin-color-primary-soft, rgb(0, 0, 0, 0.05)));
   color: var(--admin-color-primary-active, var(--cls-series-1));
+  background: var(--gin-color-primary-light, var(--admin-color-primary-soft, rgb(0, 0, 0, 0.05)));
   font-weight: 600;
 }
 
@@ -375,9 +375,9 @@
 }
 
 .cls-section {
-  box-sizing: border-box;
   /* Wide tables scroll inside the card in themes without a table wrapper. */
   overflow-x: auto;
+  box-sizing: border-box;
   min-inline-size: 0;
   margin-block: 0 1rem;
   padding: 0.875rem 1.125rem 1rem;
@@ -560,11 +560,11 @@
   display: inline-block;
   margin-inline-start: 0.5rem;
   padding-block: 0;
-  line-height: 1.5rem;
   text-align: center;
   white-space: nowrap;
   text-decoration: none;
   color: var(--cls-muted);
+  line-height: 1.5rem;
   min-inline-size: 1.5rem;
 }
 
