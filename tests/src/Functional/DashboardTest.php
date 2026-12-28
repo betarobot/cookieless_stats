@@ -499,6 +499,42 @@ class DashboardTest extends BrowserTestBase {
   }
 
   /**
+   * Keyboard users can skip sections, and swapped dates are explained.
+   */
+  public function testSkipLinksAndSwappedDates(): void {
+    $this->hit(['t' => 'route', 'k' => 'contact.site_page', 'b' => 'contact'], '/contact');
+    $this->drupalLogin($this->drupalCreateUser(['view cookieless stats']));
+    $overview = '/admin/reports/cookieless-stats';
+    $early = date('Y-m-d', strtotime('-10 days'));
+    $late = date('Y-m-d', strtotime('+2 days'));
+    $this->drupalGet($overview, ['query' => ['from' => $early, 'to' => $late]]);
+    $this->assertSession()->elementNotExists('css', '.cls-note');
+
+    // Each section but the last links to the next one, which takes focus.
+    $sections = $this->getSession()->getPage()->findAll('css', '.cls-section');
+    $this->assertGreaterThan(5, count($sections));
+    foreach ($sections as $i => $section) {
+      $skip = $section->find('css', 'a.cls-skip.visually-hidden.focusable');
+      $next = $sections[$i + 1] ?? NULL;
+      if ($next === NULL) {
+        $this->assertNull($skip);
+        continue;
+      }
+      $heading = $next->find('css', 'h2[tabindex="-1"]');
+      $this->assertSame('#' . $heading->getAttribute('id'), $skip->getAttribute('href'));
+      $this->assertSame('Skip to ' . $heading->getText(), $skip->getText());
+    }
+
+    $this->drupalGet($overview, ['query' => ['from' => $late, 'to' => $early]]);
+    $this->assertSession()->elementTextContains('css', '.cls-note[role="status"]', 'The start date was after the end date, so the two were swapped.');
+    $this->assertSession()->fieldValueEquals('from', $early);
+    $this->assertSession()->fieldValueEquals('to', $late);
+    // Links carry the corrected dates, so the note does not follow the user.
+    $this->assertSession()->responseContains('from=' . $early);
+    $this->assertSession()->responseNotContains('from=' . $late);
+  }
+
+  /**
    * Titles show only to users who may view the content; numbers do not change.
    */
   public function testTitlesRespectAccess(): void {

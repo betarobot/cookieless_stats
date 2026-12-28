@@ -65,6 +65,20 @@ class RangeTest extends UnitTestCase {
   }
 
   /**
+   * Only a custom range in the wrong order counts as reversed.
+   */
+  public function testIsReversed(): void {
+    $this->assertTrue(Range::isReversed(['from' => '2026-11-10', 'to' => '2026-11-01']));
+    $this->assertFalse(Range::isReversed(['from' => '2026-11-01', 'to' => '2026-11-10']));
+    $this->assertFalse(Range::isReversed(['from' => '2026-11-01', 'to' => '2026-11-01']));
+    $this->assertFalse(Range::isReversed(['from' => 'x', 'to' => '2026-11-01']));
+    // Ignored dates are not swapped: a preset wins, too long falls back.
+    $this->assertFalse(Range::isReversed(['range' => '7d', 'from' => '2026-11-10', 'to' => '2026-11-01']));
+    $this->assertFalse(Range::isReversed(['from' => '2026-11-10', 'to' => '2020-11-01']));
+    $this->assertFalse(Range::isReversed([]));
+  }
+
+  /**
    * Tests garbage falls back to default.
    */
   #[DataProvider('garbageProvider')]

@@ -52,6 +52,11 @@ class DashboardController extends ControllerBase {
   protected ?string $activePreset = '30d';
 
   /**
+   * Whether the requested dates were in the wrong order and got swapped.
+   */
+  protected bool $datesSwapped = FALSE;
+
+  /**
    * Constructs a DashboardController.
    */
   public function __construct(
@@ -168,6 +173,10 @@ class DashboardController extends ControllerBase {
   protected function prepare(Request $request): Range {
     $this->rollup->run(5);
     $query = $request->query->all();
+    $this->datesSwapped = Range::isReversed($query);
+    if ($this->datesSwapped) {
+      [$query['from'], $query['to']] = [$query['to'], $query['from']];
+    }
     $domain = DomainResolver::normalizeHost((string) $request->query->get('domain', ''));
     $this->activeHost = $domain !== '' ? $domain : NULL;
     $this->activePreset = Range::activePreset($query);
@@ -875,6 +884,7 @@ class DashboardController extends ControllerBase {
    */
   protected function barHeader(): array {
     return [
+      'class' => ['cls-bar-cell'],
       'data' => [
         '#type' => 'inline_template',
         '#template' => '<span class="visually-hidden">{{ label }}</span>',
@@ -989,6 +999,14 @@ class DashboardController extends ControllerBase {
         ],
       ],
     ];
+    if ($this->datesSwapped) {
+      $picker['note'] = [
+        '#type' => 'html_tag',
+        '#tag' => 'p',
+        '#value' => $this->t('The start date was after the end date, so the two were swapped.'),
+        '#attributes' => ['class' => ['cls-note'], 'role' => 'status'],
+      ];
+    }
     $domains = $this->domainSwitcher($range, $route, $params, $extra_query);
     if ($domains) {
       $picker['domains'] = $domains;

@@ -35,7 +35,10 @@
   <div class="cls-sections">
     {% for section in sections %}
       <section class="cls-section">
-        <h2>{{ section.title }}</h2>
+        <h2 id="cls-section-{{ loop.index }}" tabindex="-1">{{ section.title }}</h2>
+        {% if not loop.last %}
+          <a href="#cls-section-{{ loop.index + 1 }}" class="cls-skip visually-hidden focusable">{{ 'Skip to @section'|t({'@section': sections[loop.index].title}) }}</a>
+        {% endif %}
         {% if section.help %}
           <p class="cls-help">{{ section.help }}</p>
         {% endif %}

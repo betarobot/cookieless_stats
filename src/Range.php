@@ -102,6 +102,15 @@ final class Range {
   }
 
   /**
+   * Whether fromQuery() swaps the custom dates of these query parameters.
+   */
+  public static function isReversed(array $query): bool {
+    $from = self::parseDate($query['from'] ?? NULL);
+    $to = self::parseDate($query['to'] ?? NULL);
+    return self::activePreset($query) === NULL && $from > $to;
+  }
+
+  /**
    * Returns the range of the same length immediately before this one.
    */
   public function previous(): Range {
