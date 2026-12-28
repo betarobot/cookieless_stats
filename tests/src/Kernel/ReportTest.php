@@ -5,6 +5,7 @@ namespace Drupal\Tests\cookieless_stats\Kernel;
 use Drupal\cookieless_stats\Aggregator;
 use Drupal\cookieless_stats\Range;
 use Drupal\cookieless_stats\Rollup;
+use Drupal\Core\Database\Database;
 use Drupal\Core\DependencyInjection\ContainerBuilder;
 use Drupal\KernelTests\KernelTestBase;
 use PHPUnit\Framework\Attributes\Group;
@@ -401,6 +402,50 @@ class ReportTest extends KernelTestBase {
     $this->assertSame(['/blog', '/blog/archive'], array_column($urls, 'dkey'));
     $this->assertSame(5, $urls[0]['pageviews']);
     $this->assertSame(2, $urls[1]['pageviews']);
+  }
+
+  /**
+   * Lists that differ only in sorting share one query of the stored rows.
+   */
+  public function testTopSharesStoredRows(): void {
+    $this->daily(20260306, 'path', '/a', 9, 3, 3, 1, 4);
+    $this->daily(20260306, 'path', '/b', 5, 2, 2, 2, 0);
+    $this->daily(20260307, 'path', '/c', 1, 1, 1, 0, 0);
+    $this->rawHit(self::TODAY, 14, str_repeat('a', 32), 1, '/b');
+    $range = new Range(20260306, self::TODAY);
+    $report = $this->report();
+    // Resolve today's rows first: only the stored rows are counted here.
+    $report->totals($range);
+
+    Database::startLog('report');
+    $this->assertSame(['/a', '/b', '/c'], array_column($report->top($range, 'path'), 'dkey'));
+    $landings = $report->landings($range, NULL, NULL, 'path');
+    $this->assertSame(['/b' => 3, '/a' => 1], array_column($landings, 'entries', 'dkey'));
+    $this->assertSame(['/a' => 4, '/b' => 1], array_column($report->exits($range, NULL, 'path'), 'exits', 'dkey'));
+    // Today's hits are added once per list, not on top of an earlier list.
+    $this->assertSame(['/a' => 9, '/b' => 6, '/c' => 1], array_column($report->top($range, 'path'), 'pageviews', 'dkey'));
+    $this->assertCount(1, Database::getLog('report'));
+
+    // Another range, prefix, domain or key list has rows of its own.
+    $this->assertSame(['/c'], array_column($report->top(new Range(20260307, 20260307), 'path'), 'dkey'));
+    $this->assertSame(['/a'], array_column($report->top($range, 'path', 10, 'pageviews', '/a'), 'dkey'));
+    $this->assertSame([], $report->top($range, 'path', 10, 'pageviews', NULL, NULL, 'example.com'));
+    $this->assertSame(['/c'], array_column($report->top($range, 'path', 10, 'pageviews', NULL, ['/c']), 'dkey'));
+  }
+
+  /**
+   * URLs are matched exactly, without a pattern match on every stored row.
+   */
+  public function testPagesForPathsMatchesExactly(): void {
+    $this->daily(20260306, 'page_path', 'node:1|/a_b', 2, 1);
+    $this->daily(20260306, 'page_path', 'node:2|/axb', 9, 1);
+    $this->daily(20260306, 'page_path', 'node:3|/x/a_b', 9, 1);
+    $this->daily(20260306, 'page_path', 'node:4|/a|b', 1, 1);
+    $range = new Range(20260306, 20260306);
+    $report = $this->report();
+    Database::startLog('report');
+    $this->assertSame(['/a_b' => 'node:1', '/a|b' => 'node:4'], $report->pagesForPaths($range, ['/a_b', '/a|b']));
+    $this->assertStringNotContainsString('LIKE', implode(' ', array_column(Database::getLog('report'), 'query')));
   }
 
 }

@@ -50,6 +50,13 @@ class Report {
   protected array $liveRows = [];
 
   /**
+   * Summed stored rows per range, dimension, prefix and host.
+   *
+   * @var array[]
+   */
+  protected array $storedSums = [];
+
+  /**
    * Constructs a Report.
    */
   public function __construct(
@@ -168,18 +175,14 @@ class Report {
     // A long key list is queried in chunks so the number of placeholders
     // stays below database limits. The chunks hold distinct keys, so their
     // grouped sums never overlap.
-    foreach ($keys === NULL ? [NULL] : array_chunk($keys, self::KEY_CHUNK) as $chunk) {
-      $query = $this->storedQuery($r, $dim, $prefix, $live, $host);
-      if ($chunk !== NULL) {
-        $query->condition('d.dkey', $chunk, 'IN');
-      }
-      $query->addField('d', 'dkey');
-      foreach (self::METRICS as $name) {
-        $query->addExpression('SUM(d.' . $name . ')', $name);
-      }
-      $query->groupBy('d.dkey');
-      foreach ($query->execute() as $row) {
-        $sums[(string) $row->dkey] = $this->cast(['day' => 0] + (array) $row);
+    if ($keys === NULL) {
+      // Lists that differ only in sorting or length share these rows.
+      $id = serialize([$r->from, $r->to, $dim, (string) $prefix, $host]);
+      $sums = $this->storedSums[$id] ??= $this->storedSums($r, $dim, $prefix, $live, $host);
+    }
+    else {
+      foreach (array_chunk($keys, self::KEY_CHUNK) as $chunk) {
+        $sums += $this->storedSums($r, $dim, $prefix, $live, $host, $chunk);
       }
     }
     foreach ($live as $day) {
@@ -360,12 +363,9 @@ class Report {
     $live = $this->liveDays($r);
     $counts = [];
 
+    // The path is the end of the key, which no index covers: picking the
+    // wanted rows here is faster than a pattern match per path and row.
     $query = $this->storedQuery($r, 'page_path', NULL, $live, $host);
-    $or = $query->orConditionGroup();
-    foreach ($paths as $path) {
-      $or->condition('d.dkey', '%|' . $this->database->escapeLike($path), 'LIKE');
-    }
-    $query->condition($or);
     $query->addField('d', 'dkey');
     $query->addExpression('SUM(d.pageviews)', 'pageviews');
     $query->groupBy('d.dkey');
@@ -567,6 +567,42 @@ class Report {
       }
     }
     return $rows;
+  }
+
+  /**
+   * Returns the stored metrics summed per key.
+   *
+   * @param \Drupal\cookieless_stats\Range $r
+   *   The range.
+   * @param string $dim
+   *   The dimension.
+   * @param string|null $prefix
+   *   A dkey prefix to match, or NULL.
+   * @param int[] $live
+   *   Days to exclude because they are computed in memory.
+   * @param string|null $host
+   *   Optional canonical host filter; NULL for all domains.
+   * @param string[]|null $keys
+   *   When given, only these exact keys.
+   *
+   * @return array[]
+   *   Rows as returned by cast(), keyed by dkey.
+   */
+  protected function storedSums(Range $r, string $dim, ?string $prefix, array $live, ?string $host, ?array $keys = NULL): array {
+    $query = $this->storedQuery($r, $dim, $prefix, $live, $host);
+    if ($keys !== NULL) {
+      $query->condition('d.dkey', $keys, 'IN');
+    }
+    $query->addField('d', 'dkey');
+    foreach (self::METRICS as $name) {
+      $query->addExpression('SUM(d.' . $name . ')', $name);
+    }
+    $query->groupBy('d.dkey');
+    $sums = [];
+    foreach ($query->execute() as $row) {
+      $sums[(string) $row->dkey] = $this->cast(['day' => 0] + (array) $row);
+    }
+    return $sums;
   }
 
   /**

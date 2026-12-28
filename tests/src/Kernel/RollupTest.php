@@ -234,6 +234,48 @@ class RollupTest extends KernelTestBase {
   }
 
   /**
+   * Visit totals are exact, and their cost does not explode with visitors.
+   */
+  public function testVisitTotalsScale(): void {
+    $visits = 10000;
+    $database = $this->container->get('database');
+    // One day where every visit is a new visitor, one with a single visitor.
+    foreach ([self::DAY => $visits, self::DAY + 1 => 1] as $day => $visitors) {
+      foreach (array_chunk(range(0, $visits - 1), 500) as $chunk) {
+        $insert = $database->insert('cookieless_stats_visit')
+          ->fields(['day', 'visitor', 'device', 'browser', 'pageviews']);
+        foreach ($chunk as $i) {
+          $insert->values([$day, md5((string) ($i % $visitors)), $i % 4 ? 'desktop' : 'mobile', 'Chrome', 2]);
+        }
+        $insert->execute();
+      }
+    }
+
+    $aggregator = $this->container->get('cookieless_stats.aggregator');
+    $cost = [];
+    foreach ([self::DAY, self::DAY + 1] as $day) {
+      $runs = [];
+      for ($i = 0; $i < 3; $i++) {
+        // CPU time, so other processes on the machine do not matter.
+        $before = getrusage();
+        $rows[$day] = $aggregator->computeDay($day);
+        $after = getrusage();
+        $runs[] = ($after['ru_utime.tv_sec'] - $before['ru_utime.tv_sec']) * 1000000 + $after['ru_utime.tv_usec'] - $before['ru_utime.tv_usec'];
+      }
+      $cost[$day] = min($runs);
+    }
+
+    $many = array_column($rows[self::DAY], NULL, 'dkey');
+    foreach (['Chrome' => 10000, 'desktop' => 7500, 'mobile' => 2500] as $dkey => $count) {
+      $this->assertSame($count * 2, $many[$dkey]['pageviews']);
+      $this->assertSame($count, $many[$dkey]['visitors']);
+      $this->assertSame($count, $many[$dkey]['visits']);
+    }
+    $this->assertSame(1, array_column($rows[self::DAY + 1], NULL, 'dkey')['Chrome']['visitors']);
+    $this->assertLessThan(8 * $cost[self::DAY + 1], $cost[self::DAY], 'Distinct visitors cost about as much as one visitor.');
+  }
+
+  /**
    * Reduced hits add page views only.
    */
   public function testReducedHits(): void {

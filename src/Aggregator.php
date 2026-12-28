@@ -262,11 +262,13 @@ class Aggregator {
         $keys['referrer'] = $referrer;
       }
       foreach ($keys as $dim => $dkey) {
-        $group = $groups[$host][$dim][$dkey] ?? ['visits' => 0, 'visitors' => [], 'pageviews' => 0];
+        $groups[$host][$dim][$dkey] ??= ['visits' => 0, 'visitors' => [], 'pageviews' => 0];
+        // By reference: a copy would duplicate the visitor list every visit.
+        $group = &$groups[$host][$dim][$dkey];
         $group['visits']++;
         $group['visitors'][$visit->visitor] = TRUE;
         $group['pageviews'] += (int) $visit->pageviews;
-        $groups[$host][$dim][$dkey] = $group;
+        unset($group);
       }
     }
 
