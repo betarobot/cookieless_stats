@@ -17,28 +17,28 @@ class TestTime implements TimeInterface {
   /**
    * {@inheritdoc}
    */
-  public function getRequestTime() {
+  public function getRequestTime(): int {
     return $this->now;
   }
 
   /**
    * {@inheritdoc}
    */
-  public function getRequestMicroTime() {
+  public function getRequestMicroTime(): float {
     return (float) $this->now;
   }
 
   /**
    * {@inheritdoc}
    */
-  public function getCurrentTime() {
+  public function getCurrentTime(): int {
     return $this->now;
   }
 
   /**
    * {@inheritdoc}
    */
-  public function getCurrentMicroTime() {
+  public function getCurrentMicroTime(): float {
     return (float) $this->now;
   }
 
