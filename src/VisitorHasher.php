@@ -5,7 +5,7 @@ namespace Drupal\cookieless_stats;
 use Symfony\Component\HttpFoundation\Request;
 
 /**
- * Derives an anonymous, daily-rotating visitor identifier from a request.
+ * Derives a visitor identifier from a request that is valid for one day.
  */
 class VisitorHasher {
 
