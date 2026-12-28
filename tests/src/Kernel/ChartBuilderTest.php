@@ -54,7 +54,7 @@ class ChartBuilderTest extends KernelTestBase {
     $this->assertDoesNotMatchRegularExpression('/(?<![a-z-])INF(?![a-z-])/i', $html);
     $html = $this->html($this->chart()->line([], ['Visitors' => []], 'None'));
     $this->assertDoesNotMatchRegularExpression('/(?<![a-z-])NAN(?![a-z-])/i', $html);
-    $this->assertStringContainsString('role="img"', $html);
+    $this->assertStringContainsString('role="group"', $html);
   }
 
   /**
@@ -80,7 +80,7 @@ class ChartBuilderTest extends KernelTestBase {
   public function testLineMarkup(): void {
     $labels = ['2026-11-01', '2026-11-02', '2026-11-03'];
     $html = $this->html($this->chart()->line($labels, ['Visitors' => [1, 120, 3], 'Pageviews' => [2, 4, 6]], 'Visitors and pageviews'));
-    $this->assertStringContainsString('role="img"', $html);
+    $this->assertStringContainsString('role="group"', $html);
     $this->assertStringContainsString('aria-label="Visitors and pageviews, 3 days, peak 120 on 2026-11-02"', $html);
     $this->assertSame(6, substr_count($html, '<title>'));
     $this->assertSame(6, substr_count($html, 'data-value='));
@@ -90,6 +90,30 @@ class ChartBuilderTest extends KernelTestBase {
     $this->assertSame(1, substr_count($html, '<table'));
     preg_match('#<tbody>(.*?)</tbody>#s', $html, $m);
     $this->assertSame(3, substr_count($m[1], '<tr'));
+  }
+
+  /**
+   * Every focusable mark is an image with a name inside a labeled group.
+   *
+   * An SVG with the img role would hide its marks from screen readers.
+   */
+  public function testMarksAreExposed(): void {
+    $grid = array_fill(0, 7, array_fill(0, 24, 1));
+    $devices = [['label' => 'Desktop', 'visits' => 3]];
+    $charts = [
+      'line' => [2, 'aria-label="a: Visitors 4"', $this->chart()->line(['a', 'b'], ['Visitors' => [4, 5]], 'Traffic')],
+      'hbar' => [1, 'aria-label="Desktop: 3"', $this->chart()->hbar($devices, 'label', 'visits', 'Devices')],
+      'heatmap' => [168, 'aria-label="Mon 00:00: 1"', $this->chart()->heatmap($grid, 'Hours')],
+    ];
+    foreach ($charts as $name => [$count, $label, $build]) {
+      $html = $this->html($build);
+      $this->assertMatchesRegularExpression('/<svg [^>]*role="group"/', $html, $name);
+      $this->assertSame($count, substr_count($html, 'role="img"'), $name);
+      $this->assertStringContainsString($label, $html, $name);
+      // Axis text repeats what the marks say.
+      $this->assertDoesNotMatchRegularExpression('/<text (?![^>]*aria-hidden="true")/', $html, $name);
+      $this->assertMatchesRegularExpression('/<table[^>]* aria-label="(Traffic|Devices|Hours)"/', $html, $name);
+    }
   }
 
   /**
@@ -134,7 +158,7 @@ class ChartBuilderTest extends KernelTestBase {
       ['dkey' => '/y', 'pageviews' => 0],
     ];
     $html = $this->html($this->chart()->hbar($rows, 'dkey', 'pageviews', 'Top pages'));
-    $this->assertStringContainsString('role="img"', $html);
+    $this->assertStringContainsString('role="group"', $html);
     $this->assertSame(2, substr_count($html, '<title>'));
     $this->assertStringNotContainsString('<b>', $html);
     $this->assertStringContainsString('<details', $html);
@@ -161,7 +185,7 @@ class ChartBuilderTest extends KernelTestBase {
     $html = $this->html($this->chart()->heatmap($grid, 'Busiest hours'));
     $this->assertSame(168, substr_count($html, 'data-value='));
     $this->assertDoesNotMatchRegularExpression('/(?<![a-z-])NAN(?![a-z-])/i', $html);
-    $this->assertStringContainsString('role="img"', $html);
+    $this->assertStringContainsString('role="group"', $html);
     $this->assertStringNotContainsString('cls-heat-1', $html);
     $this->assertStringContainsString('<details', $html);
     $this->assertSame(1, substr_count($html, '<table'));

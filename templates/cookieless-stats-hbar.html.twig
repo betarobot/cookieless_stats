@@ -6,18 +6,19 @@
 #}
 <figure class="cls-chart cls-chart--hbar">
   {% if bars %}
-    <svg viewBox="{{ view_box }}" role="{{ svg_role }}" aria-label="{{ aria_label }}" focusable="false">
+    <svg viewBox="{{ view_box }}" role="group" aria-label="{{ aria_label }}" focusable="false">
       {% for bar in bars %}
         {% if bar.url %}
           <a href="{{ bar.url }}" class="cls-bar-link" aria-label="{{ bar.text }}" data-label="{{ bar.label }}" data-value="{{ bar.value }}">
-            <text class="cls-text" x="{{ bar.bar_x - 8 }}" y="{{ bar.text_y }}" text-anchor="end">{{ bar.short }}</text>
+            <rect class="cls-hit" x="0" y="{{ bar.y - 6 }}" width="{{ bar.value_x }}" height="28"/>
+            <text class="cls-text" aria-hidden="true" x="{{ bar.bar_x - 8 }}" y="{{ bar.text_y }}" text-anchor="end">{{ bar.short }}</text>
             <rect class="cls-bar" x="{{ bar.bar_x }}" y="{{ bar.y }}" width="{{ bar.width }}" height="16" rx="2"><title>{{ bar.text }}</title></rect>
           </a>
         {% else %}
-          <text class="cls-text" x="{{ bar.bar_x - 8 }}" y="{{ bar.text_y }}" text-anchor="end">{{ bar.short }}</text>
-          <rect class="cls-bar" x="{{ bar.bar_x }}" y="{{ bar.y }}" width="{{ bar.width }}" height="16" rx="2" tabindex="0" data-label="{{ bar.label }}" data-value="{{ bar.value }}"><title>{{ bar.text }}</title></rect>
+          <text class="cls-text" aria-hidden="true" x="{{ bar.bar_x - 8 }}" y="{{ bar.text_y }}" text-anchor="end">{{ bar.short }}</text>
+          <rect class="cls-bar" x="{{ bar.bar_x }}" y="{{ bar.y }}" width="{{ bar.width }}" height="16" rx="2" tabindex="0" role="img" aria-label="{{ bar.text }}" data-label="{{ bar.label }}" data-value="{{ bar.value }}"><title>{{ bar.text }}</title></rect>
         {% endif %}
-        <text class="cls-text" x="{{ bar.value_x }}" y="{{ bar.text_y }}">{{ bar.value }}</text>
+        <text class="cls-text" aria-hidden="true" x="{{ bar.value_x }}" y="{{ bar.text_y }}">{{ bar.value }}</text>
       {% endfor %}
     </svg>
     <details class="cls-data">

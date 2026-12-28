@@ -382,7 +382,7 @@ class DashboardController extends ControllerBase {
       'title' => $this->t('Filtered requests by reason'),
       'content' => [
         '#type' => 'table',
-        '#header' => [$this->t('Reason'), $this->filteredHeader(), ''],
+        '#header' => [$this->t('Reason'), $this->filteredHeader(), $this->barHeader()],
         '#rows' => $table_rows,
         '#empty' => $this->t('Nothing filtered'),
       ],
@@ -658,7 +658,7 @@ class DashboardController extends ControllerBase {
       $primary === 'pageviews' ? $this->viewsHeader() : $this->metricTitle($primary),
       $this->t('Visits'),
       $this->t('Visitors'),
-      '',
+      $this->barHeader(),
     ];
     return [
       'title' => $title,
@@ -707,7 +707,13 @@ class DashboardController extends ControllerBase {
       'title' => $this->t('Domains'),
       'content' => [
         '#type' => 'table',
-        '#header' => [$this->t('Domain'), $this->viewsHeader(), $this->t('Visits'), $this->t('Visitors'), ''],
+        '#header' => [
+          $this->t('Domain'),
+          $this->viewsHeader(),
+          $this->t('Visits'),
+          $this->t('Visitors'),
+          $this->barHeader(),
+        ],
         '#rows' => $table_rows,
         '#empty' => $this->t('No data'),
       ],
@@ -741,7 +747,7 @@ class DashboardController extends ControllerBase {
       'help' => $this->t('Requests rejected as bots: bot user agents, headless browsers, missing browser headers and the flood limit. Views count people only.'),
       'content' => [
         '#type' => 'table',
-        '#header' => [$this->t('Name'), $this->filteredHeader(), $this->viewsHeader(), ''],
+        '#header' => [$this->t('Name'), $this->filteredHeader(), $this->viewsHeader(), $this->barHeader()],
         '#rows' => $table_rows,
         '#empty' => $this->t('Nothing filtered'),
       ],
@@ -778,7 +784,7 @@ class DashboardController extends ControllerBase {
       'help' => $this->t('Clicks on links to tracked file types. Downloads started another way, such as app updates or a copied link, are not counted.'),
       'content' => [
         '#type' => 'table',
-        '#header' => [$this->t('File'), $this->t('Downloads'), $this->t('Visitors'), ''],
+        '#header' => [$this->t('File'), $this->t('Downloads'), $this->t('Visitors'), $this->barHeader()],
         '#rows' => $table_rows,
         '#empty' => $this->t('No downloads'),
       ],
@@ -865,6 +871,19 @@ class DashboardController extends ControllerBase {
   }
 
   /**
+   * Returns the header of the bar column, for screen readers only.
+   */
+  protected function barHeader(): array {
+    return [
+      'data' => [
+        '#type' => 'inline_template',
+        '#template' => '<span class="visually-hidden">{{ label }}</span>',
+        '#context' => ['label' => $this->t('Compared with the highest')],
+      ],
+    ];
+  }
+
+  /**
    * Builds an inline bar cell.
    */
   protected function barCell(int $value, int $max): array {
@@ -872,7 +891,7 @@ class DashboardController extends ControllerBase {
       'class' => ['cls-bar-cell'],
       'data' => [
         '#type' => 'inline_template',
-        '#template' => '<span class="cls-inline-bar" style="width: {{ pct }}%" aria-hidden="true"></span>',
+        '#template' => '<span class="cls-inline-bar" style="width: {{ pct }}%" aria-hidden="true"></span><span class="visually-hidden">{{ pct }}%</span>',
         '#context' => ['pct' => $max > 0 ? (int) round($value / $max * 100) : 0],
       ],
     ];
@@ -913,6 +932,13 @@ class DashboardController extends ControllerBase {
         'description' => $this->t('Requests rejected as bots, not counted in the figures above.'),
       ];
     }
+    // Name each table after its section. Charts name their own data table.
+    foreach ($sections as &$section) {
+      if (($section['content']['#type'] ?? '') === 'table') {
+        $section['content']['#attributes']['aria-label'] = $section['title'];
+      }
+    }
+    unset($section);
     return [
       '#theme' => 'cookieless_stats_dashboard',
       '#context' => $context,

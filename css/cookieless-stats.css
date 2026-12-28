@@ -8,15 +8,16 @@
 .cls-chart,
 .cls-tooltip {
   --cls-series-1: var(--gin-color-primary, var(--admin-color-primary, #2563eb));
-  --cls-series-2: var(--gin-color-warning, var(--admin-color-text-warning, #d97706));
+  /* Mixed with the text color: the warning color alone is too pale on white. */
+  --cls-series-2: color-mix(in srgb, var(--gin-color-warning, var(--admin-color-text-warning, #d97706)) 65%, var(--cls-text));
   --cls-grid: var(--gin-border-color, var(--admin-color-border, #d4d4d8));
   --cls-text: var(--gin-color-text, var(--admin-color-text, #3f3f46));
-  --cls-muted: var(--gin-color-text-light, var(--admin-color-text-soft, #71717a));
+  --cls-muted: var(--gin-color-text-light, var(--admin-color-text-soft, #63636b));
   --cls-heat: var(--gin-color-primary, var(--admin-color-primary, #2563eb));
   --cls-card-bg: var(--gin-bg-layer, var(--admin-color-bg-surface, #fff));
   --cls-radius: var(--gin-border-m, var(--admin-radius-m, 0.5rem));
   --cls-up: var(--gin-color-green, var(--admin-color-text-success, #15803d));
-  --cls-down: var(--gin-color-danger, var(--admin-color-text-error, #b91c1c));
+  --cls-down: color-mix(in srgb, var(--gin-color-danger, var(--admin-color-text-error, #b91c1c)) 70%, var(--cls-text));
   --cls-font-base: var(--gin-font-size, 1rem);
   --cls-font-s: var(--gin-font-size-s, 0.875rem);
   --cls-font-xs: var(--gin-font-size-xs, 0.8125rem);
@@ -30,6 +31,7 @@
 }
 
 .cls-chart {
+  overflow-x: auto;
   margin: 0;
   color: var(--cls-text);
 }
@@ -41,12 +43,22 @@
   height: auto;
 }
 
+/*
+ * Chart text scales with the drawing. Sizes in rem make the whole chart grow
+ * with the browser's font size; a chart wider than its card scrolls sideways.
+ */
+.cls-chart--line svg {
+  min-width: 50rem;
+}
+
 .cls-chart--heatmap svg {
-  max-width: 640px;
+  min-width: 40rem;
+  max-width: 55rem;
 }
 
 .cls-chart--hbar svg {
-  max-width: 560px;
+  min-width: 22rem;
+  max-width: 35rem;
 }
 
 .cls-chart text {
@@ -72,6 +84,7 @@
 
 .cls-series-2 .cls-line {
   stroke: var(--cls-series-2);
+  stroke-dasharray: 5 3;
 }
 
 .cls-series-1 .cls-point {
@@ -84,6 +97,11 @@
 
 .cls-bar {
   fill: var(--cls-series-1);
+}
+
+.cls-hit {
+  fill: none;
+  pointer-events: all;
 }
 
 .cls-bar-link {
@@ -148,12 +166,18 @@
 }
 
 .cls-data summary {
-  display: inline-block;
-  padding: 0;
+  display: list-item;
+  width: fit-content;
+  padding: 0.25rem 0;
+  list-style: disclosure-closed inside;
   cursor: pointer;
   border: 0;
   background: none;
   box-shadow: none;
+}
+
+.cls-data[open] > summary {
+  list-style-type: disclosure-open;
 }
 
 .cls-tooltip {
@@ -267,7 +291,7 @@
   margin: 0;
   padding: 0 0.5rem;
   color: var(--cls-text);
-  border: 1px solid var(--cls-grid);
+  border: 1px solid var(--cls-muted);
   border-radius: var(--cls-radius);
   background: var(--cls-card-bg);
   font-size: var(--cls-font-s);
@@ -338,7 +362,7 @@
 /*
  * Sections pack tightly into two balanced columns (one on narrow screens)
  * without leaving empty vertical gaps when neighboring cards differ in height.
- * The wide Traffic line chart spans the full width above the columns.
+ * The wide line chart and heatmap span the full width.
  */
 .cls-dashboard > .cls-sections {
   margin-block-start: 1rem;
@@ -348,6 +372,8 @@
 
 .cls-section {
   box-sizing: border-box;
+  /* Wide tables scroll inside the card in themes without a table wrapper. */
+  overflow-x: auto;
   min-inline-size: 0;
   margin-block: 0 1rem;
   padding: 0.875rem 1.125rem 1rem;
@@ -357,7 +383,7 @@
   break-inside: avoid;
 }
 
-.cls-section:has(.cls-chart--line) {
+.cls-section:has(.cls-chart--line, .cls-chart--heatmap) {
   column-span: all;
 }
 
@@ -376,7 +402,7 @@
     margin-block-end: 0;
   }
 
-  .cls-section:has(.cls-chart--line) {
+  .cls-section:has(.cls-chart--line, .cls-chart--heatmap) {
     grid-column: 1 / -1;
   }
 }
@@ -418,7 +444,7 @@
 }
 
 .cls-series-2 .cls-swatch {
-  background: var(--cls-series-2);
+  background: repeating-linear-gradient(90deg, var(--cls-series-2) 0 5px, transparent 5px 8px);
 }
 
 /* Tables: dense, borderless card inside the section card. */
@@ -439,6 +465,8 @@
 }
 
 .cls-section table {
+  /* Keeps visually hidden cell text inside the table's scroll area. */
+  position: relative;
   width: 100%;
   margin: 0;
   font-size: var(--cls-font-s);
@@ -488,8 +516,16 @@
   white-space: nowrap;
 }
 
+/* Links are at least 24px high, and far enough apart when shorter than that. */
+.cls-section td a {
+  padding-block: 0.25rem;
+}
+
 .cls-section a.cls-open {
   display: inline-block;
+  margin-inline-start: 0.5rem;
+  padding-block: 0;
+  line-height: 1.5rem;
   text-align: center;
   white-space: nowrap;
   text-decoration: none;
@@ -539,15 +575,4 @@
 
 .cls-section .cls-chart table {
   font-size: 0.75rem;
-}
-
-/* The line chart scrolls sideways on narrow screens instead of shrinking. */
-.cls-chart--line {
-  overflow-x: auto;
-}
-
-@media (max-width: 40rem) {
-  .cls-chart--line svg {
-    min-width: 34rem;
-  }
 }

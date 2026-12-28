@@ -215,6 +215,10 @@ class DashboardTest extends BrowserTestBase {
     $this->assertSame(1, substr_count($this->getSession()->getPage()->getText(), 'visitor-days'));
     $this->assertSession()->elementsCount('css', '.cls-legend li', 2);
     $this->assertSession()->elementExists('css', 'td.cls-bar-cell span.cls-inline-bar[aria-hidden="true"]');
+    // Every table has a name and every column a header; bars have a text value.
+    $this->assertSession()->elementNotExists('xpath', '//div[@class="cls-dashboard"]//table[not(@aria-label)]');
+    $this->assertSession()->elementNotExists('xpath', '//div[@class="cls-dashboard"]//th[not(normalize-space())]');
+    $this->assertSession()->elementExists('xpath', '//table[@aria-label="Top URLs"]//td[contains(@class, "cls-bar-cell")]/span[@class="visually-hidden" and text()="100%"]');
     // Unified Breakdown table shows content types and views with category
     // badges, Visits column, and inline bars.
     $breakdown = '//section[h2[text()="Breakdown"]]//table';
