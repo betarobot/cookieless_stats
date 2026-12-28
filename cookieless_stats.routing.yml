@@ -54,6 +54,7 @@ cookieless_stats.node:
     _title: 'Stats'
   requirements:
     _permission: 'view cookieless stats'
+    _entity_access: 'node.view'
     node: \d+
   options:
     _admin_route: TRUE

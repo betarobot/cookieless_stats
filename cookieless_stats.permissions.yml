@@ -1,6 +1,7 @@
 view cookieless stats:
   title: 'View cookieless stats'
   description: 'View the traffic dashboard, drill-down reports and the node Stats tab.'
+  restrict access: true
 
 administer cookieless stats:
   title: 'Administer cookieless stats'

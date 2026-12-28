@@ -57,7 +57,9 @@ function hook_cookieless_stats_page_context_alter(array &$context, RouteMatchInt
  *   - subtitle: optional plain text secondary line (used on URL rows to show
  *     the resolved page title); escaped on output.
  *   - url: a \Drupal\Core\Url to link to, or NULL.
- *   Keys core does not know are labeled with the key itself.
+ *   Keys core does not know are labeled with the key itself, and so are nodes
+ *   and terms the current user may not view. Check access before adding the
+ *   title of an entity here.
  * @param string $dim
  *   The dimension: page, bundle, path, referrer, download, device or browser.
  */

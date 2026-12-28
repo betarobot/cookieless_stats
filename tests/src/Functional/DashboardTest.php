@@ -9,6 +9,8 @@ use Drupal\taxonomy\Entity\Vocabulary;
 use Drupal\Tests\block\Traits\BlockCreationTrait;
 use Drupal\Tests\BrowserTestBase;
 use Drupal\Tests\field\Traits\EntityReferenceFieldCreationTrait;
+use Drupal\user\Entity\Role;
+use Drupal\user\RoleInterface;
 use Drupal\views\Entity\View;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -490,6 +492,89 @@ class DashboardTest extends BrowserTestBase {
     $this->assertSession()->linkNotExists('/tables');
     $this->assertSession()->elementExists('xpath', '//a[text()="/sofas"][contains(@href, "domain=example.it")]');
     $this->assertSession()->elementNotExists('xpath', '//section[h2[text()="Domains"]]');
+  }
+
+  /**
+   * Titles show only to users who may view the content; numbers do not change.
+   */
+  public function testTitlesRespectAccess(): void {
+    $this->drupalCreateContentType(['type' => 'article', 'name' => 'Article']);
+    Vocabulary::create(['vid' => 'tags', 'name' => 'Tags'])->save();
+    $term = Term::create(['vid' => 'tags', 'name' => 'News']);
+    $term->save();
+    $public = $this->drupalCreateNode(['type' => 'article', 'title' => 'Public Post']);
+    $secret = $this->drupalCreateNode(['type' => 'article', 'title' => 'Secret Post', 'status' => 0]);
+    $gone = $this->drupalCreateNode(['type' => 'article', 'title' => 'Doomed']);
+    foreach ([$public, $secret, $gone] as $node) {
+      $this->hit(['t' => 'node', 'k' => (string) $node->id(), 'b' => 'article'], '/node/' . $node->id());
+    }
+    $this->hit(['t' => 'term', 'k' => (string) $term->id(), 'b' => 'tags'], '/taxonomy/term/' . $term->id());
+    $gone->delete();
+    $overview = '/admin/reports/cookieless-stats';
+    $secret_key = 'node:' . $secret->id();
+    $secret_path = '/node/' . $secret->id();
+    $pageviews = '(//div[@class="cls-kpi"])[3]/div[@class="cls-kpi__value"]';
+
+    $this->drupalLogin($this->drupalCreateUser(['view cookieless stats', 'access content']));
+    $this->drupalGet($overview);
+    $this->assertSession()->pageTextContains('Public Post');
+    $this->assertSession()->pageTextNotContains('Secret Post');
+    $this->assertSession()->elementTextEquals('xpath', '(//td[a[text()="' . $secret_path . '"]]/span[@class="cls-sub"])[1]', $secret_key);
+    $this->assertSession()->pageTextContains('node ' . $gone->id() . ' (deleted)');
+    $this->assertSession()->elementTextEquals('xpath', $pageviews, '4');
+
+    $this->drupalGet($overview . '/bundle/node:article');
+    $this->assertSession()->linkExists($secret_key);
+    $this->assertSession()->linkByHrefNotExistsExact($secret_path);
+    $this->assertSession()->pageTextNotContains('Secret Post');
+
+    $this->drupalGet($overview . '/page/' . $secret_key);
+    $this->assertSession()->pageTextContains('Stats: ' . $secret_key);
+    $this->assertSession()->pageTextNotContains('Secret Post');
+
+    // The context bar of a URL links to the hidden page by its key.
+    $this->drupalGet($overview . '/path', ['query' => ['key' => $secret_path]]);
+    $this->assertSession()->statusCodeEquals(200);
+    $this->assertSession()->elementTextEquals('xpath', '//a[@class="cls-context__link"][1]', $secret_key);
+    $this->assertSession()->pageTextNotContains('Secret Post');
+
+    $this->drupalGet($secret_path . '/stats');
+    $this->assertSession()->statusCodeEquals(403);
+    $this->drupalGet('/node/' . $public->id() . '/stats');
+    $this->assertSession()->statusCodeEquals(200);
+
+    // A hidden node stays hidden when it is the front page.
+    $this->config('system.site')->set('page.front', $secret_path)->save();
+    $this->drupalGet($overview);
+    $this->assertSession()->statusCodeEquals(200);
+    $this->assertSession()->pageTextNotContains('Secret Post');
+
+    // Whoever may view the unpublished node sees its title.
+    $this->drupalLogin($this->drupalCreateUser(['view cookieless stats', 'access content', 'bypass node access']));
+    $this->drupalGet($overview);
+    $this->assertSession()->pageTextContains('Secret Post');
+    $this->drupalGet($secret_path . '/stats');
+    $this->assertSession()->statusCodeEquals(200);
+
+    // Without access to published content, only keys are left.
+    // Installing Node grants the permission to every logged-in user.
+    Role::load(RoleInterface::AUTHENTICATED_ID)->revokePermission('access content')->save();
+    $this->drupalLogin($this->drupalCreateUser(['view cookieless stats']));
+    $this->drupalGet($overview);
+    $this->assertSession()->statusCodeEquals(200);
+    $this->assertSession()->pageTextContains('term:' . $term->id());
+    foreach (['Public Post', 'Secret Post', 'News'] as $title) {
+      $this->assertSession()->pageTextNotContains($title);
+    }
+    $this->assertSession()->elementTextEquals('xpath', $pageviews, '4');
+  }
+
+  /**
+   * The report permission carries Drupal's security warning.
+   */
+  public function testPermissionIsRestricted(): void {
+    $permissions = \Drupal::service('user.permissions')->getPermissions();
+    $this->assertTrue($permissions['view cookieless stats']['restrict access'] ?? FALSE);
   }
 
 }

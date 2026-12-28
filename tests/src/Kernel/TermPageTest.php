@@ -9,6 +9,7 @@ use Drupal\Core\Routing\RouteMatch;
 use Drupal\KernelTests\KernelTestBase;
 use Drupal\taxonomy\Entity\Term;
 use Drupal\taxonomy\Entity\Vocabulary;
+use Drupal\Tests\user\Traits\UserCreationTrait;
 use Drupal\views\Entity\View;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
@@ -20,6 +21,8 @@ use Symfony\Component\HttpFoundation\Request;
 #[Group('cookieless_stats')]
 #[RunTestsInSeparateProcesses]
 class TermPageTest extends KernelTestBase {
+
+  use UserCreationTrait;
 
   /**
    * {@inheritdoc}
@@ -40,6 +43,8 @@ class TermPageTest extends KernelTestBase {
       'cookieless_stats_node', 'cookieless_stats_rejected', 'cookieless_stats_daily',
     ]);
     $this->installConfig(['cookieless_stats', 'system']);
+    // Term names show only to users who may view the term.
+    $this->setUpCurrentUser([], ['access content']);
     $this->config('system.date')->set('timezone.default', 'UTC')->save();
     $file = $this->root . '/core/modules/taxonomy/config/optional/views.view.taxonomy_term.yml';
     View::create(Yaml::decode(file_get_contents($file)))->save();

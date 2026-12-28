@@ -342,6 +342,14 @@ class LabelResolver {
             'url' => NULL,
           ];
         }
+        // Without access the row keeps its key, so the numbers stay complete.
+        if (!$entity->access('view label')) {
+          return [
+            'label' => "$type:$key",
+            'kind' => $this->bundleName($entity->getEntityTypeId(), $entity->bundle()),
+            'url' => NULL,
+          ];
+        }
         return [
           'label' => (string) $entity->label(),
           'kind' => $this->bundleName($entity->getEntityTypeId(), $entity->bundle()),
