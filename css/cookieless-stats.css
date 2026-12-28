@@ -1,21 +1,22 @@
 /*
- * Cookieless Stats dashboard. Colors, borders and radii come from Gin's
- * --gin-* tokens (which also follow Gin's light, dark and auto modes); the
- * fallbacks keep the page readable in any other admin theme.
+ * Cookieless Stats dashboard. Colors, borders and radii come from the --gin-*
+ * tokens of Gin or the --admin-* tokens of core's Default Admin, which follow
+ * the theme's light, dark and auto modes; the fixed fallbacks keep the page
+ * readable in any other admin theme.
  */
 .cls-dashboard,
 .cls-chart,
 .cls-tooltip {
-  --cls-series-1: var(--gin-color-primary, #2563eb);
-  --cls-series-2: var(--gin-color-warning, #d97706);
-  --cls-grid: var(--gin-border-color, #d4d4d8);
-  --cls-text: var(--gin-color-text, #3f3f46);
-  --cls-muted: var(--gin-color-text-light, #71717a);
-  --cls-heat: var(--gin-color-primary, #2563eb);
-  --cls-card-bg: var(--gin-bg-layer, #fff);
-  --cls-radius: var(--gin-border-m, 0.5rem);
-  --cls-up: var(--gin-color-green, #15803d);
-  --cls-down: var(--gin-color-danger, #b91c1c);
+  --cls-series-1: var(--gin-color-primary, var(--admin-color-primary, #2563eb));
+  --cls-series-2: var(--gin-color-warning, var(--admin-color-text-warning, #d97706));
+  --cls-grid: var(--gin-border-color, var(--admin-color-border, #d4d4d8));
+  --cls-text: var(--gin-color-text, var(--admin-color-text, #3f3f46));
+  --cls-muted: var(--gin-color-text-light, var(--admin-color-text-soft, #71717a));
+  --cls-heat: var(--gin-color-primary, var(--admin-color-primary, #2563eb));
+  --cls-card-bg: var(--gin-bg-layer, var(--admin-color-bg-surface, #fff));
+  --cls-radius: var(--gin-border-m, var(--admin-radius-m, 0.5rem));
+  --cls-up: var(--gin-color-green, var(--admin-color-text-success, #15803d));
+  --cls-down: var(--gin-color-danger, var(--admin-color-text-error, #b91c1c));
   --cls-font-base: var(--gin-font-size, 1rem);
   --cls-font-s: var(--gin-font-size-s, 0.875rem);
   --cls-font-xs: var(--gin-font-size-xs, 0.8125rem);
@@ -24,8 +25,8 @@
 }
 
 .cls-tooltip {
-  --cls-tooltip-bg: var(--gin-color-text, #27272a);
-  --cls-tooltip-fg: var(--gin-bg-layer, #fafafa);
+  --cls-tooltip-bg: var(--gin-color-text, var(--admin-color-text, #27272a));
+  --cls-tooltip-fg: var(--gin-bg-layer, var(--admin-color-bg-surface, #fafafa));
 }
 
 .cls-chart {
@@ -234,11 +235,12 @@
 
 .cls-picker li a:hover,
 .cls-picker li a:focus-visible {
-  background: var(--gin-color-primary-light, rgb(0, 0, 0, 0.05));
+  background: var(--gin-color-primary-light, var(--admin-color-primary-soft, rgb(0, 0, 0, 0.05)));
 }
 
 .cls-picker .is-active {
-  background: var(--gin-color-primary-light, rgb(0, 0, 0, 0.05));
+  background: var(--gin-color-primary-light, var(--admin-color-primary-soft, rgb(0, 0, 0, 0.05)));
+  color: var(--admin-color-primary-active, var(--cls-series-1));
   font-weight: 600;
 }
 
@@ -420,7 +422,8 @@
 }
 
 /* Tables: dense, borderless card inside the section card. */
-.cls-section :has(> .gin-table-scroll-wrapper) {
+.cls-section :has(> .gin-table-scroll-wrapper),
+.cls-section :has(> .table-scroll-wrapper) {
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -428,7 +431,8 @@
   box-shadow: none;
 }
 
-.cls-section .gin-table-scroll-wrapper {
+.cls-section .gin-table-scroll-wrapper,
+.cls-section .table-scroll-wrapper {
   margin: 0;
   border-radius: 0;
   box-shadow: none;
@@ -457,7 +461,7 @@
 }
 
 .cls-section td {
-  border-bottom: 1px solid var(--gin-border-color-table, var(--cls-grid));
+  border-bottom: 1px solid var(--gin-border-color-table, var(--admin-color-border-table, var(--cls-grid)));
 }
 
 .cls-section tbody tr:last-child td {
