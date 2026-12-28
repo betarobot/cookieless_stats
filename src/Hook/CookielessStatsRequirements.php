@@ -35,13 +35,12 @@ class CookielessStatsRequirements {
   #[Hook('runtime_requirements')]
   public function runtime(): array {
     $requirements = [];
-    $warning = self::severity('Warning');
     $now = $this->time->getRequestTime();
 
     if (!$this->configFactory->get('system.performance')->get('js.preprocess')) {
       $requirements['cookieless_stats_js_aggregation'] = [
         'title' => $this->t('Cookieless Stats'),
-        'severity' => $warning,
+        'severity' => RequirementSeverity::Warning,
         'value' => $this->t('JavaScript aggregation is off.'),
         'description' => $this->t('Script URLs then contain the module name, which some ad blockers block, and visits go uncounted. Turn on aggregation under Performance.'),
       ];
@@ -50,7 +49,7 @@ class CookielessStatsRequirements {
     if ($private_ip_seen > $now - 86400) {
       $requirements['cookieless_stats_client_ip'] = [
         'title' => $this->t('Cookieless Stats'),
-        'severity' => $warning,
+        'severity' => RequirementSeverity::Warning,
         'value' => $this->t('Recent hits came from a private or loopback address.'),
         'description' => $this->t("If the site is behind a proxy or load balancer, configure \$settings['reverse_proxy'] in settings.php. Otherwise all visitors share one address and are undercounted. This is expected on a local development site."),
       ];
@@ -58,7 +57,7 @@ class CookielessStatsRequirements {
     if ($this->headersStripped()) {
       $requirements['cookieless_stats_headers'] = [
         'title' => $this->t('Cookieless Stats'),
-        'severity' => $warning,
+        'severity' => RequirementSeverity::Warning,
         'value' => $this->t("Most of today's traffic arrives without browser headers."),
         'description' => $this->t('More requests were rejected today for missing browser headers than were counted. A proxy, cache or CDN in front of the site may be removing the Accept-Language header, and then real visitors are not counted. Check that the header reaches PHP, or remove the rule that strips it.'),
       ];
@@ -67,7 +66,7 @@ class CookielessStatsRequirements {
     if ($filtered !== NULL) {
       $requirements['cookieless_stats_filtered'] = [
         'title' => $this->t('Cookieless Stats'),
-        'severity' => self::severity('Info'),
+        'severity' => RequirementSeverity::Info,
         'value' => $this->t('Requests filtered in the last 7 days'),
         'description' => $filtered,
       ];
@@ -76,7 +75,7 @@ class CookielessStatsRequirements {
     if (is_array($error) && (int) ($error['time'] ?? 0) > $now - 86400) {
       $requirements['cookieless_stats_error'] = [
         'title' => $this->t('Cookieless Stats'),
-        'severity' => $warning,
+        'severity' => RequirementSeverity::Warning,
         'value' => $this->t('Recording a hit failed recently.'),
         'description' => $this->t('@time: @class: @message', [
           '@time' => $this->dateFormatter->format((int) $error['time'], 'custom', 'Y-m-d H:i'),
@@ -86,22 +85,6 @@ class CookielessStatsRequirements {
       ];
     }
     return $requirements;
-  }
-
-  /**
-   * Returns a requirement severity for the running core version.
-   *
-   * @param string $name
-   *   'Info' or 'Warning'.
-   *
-   * @return \Drupal\Core\Extension\Requirement\RequirementSeverity|int
-   *   The enum case on Drupal 11.2 and later, the legacy constant before.
-   */
-  public static function severity(string $name): RequirementSeverity|int {
-    if (class_exists(RequirementSeverity::class)) {
-      return constant(RequirementSeverity::class . '::' . $name);
-    }
-    return constant('REQUIREMENT_' . strtoupper($name));
   }
 
   /**

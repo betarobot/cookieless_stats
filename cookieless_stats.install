@@ -5,9 +5,6 @@
  * Install, update and uninstall functions for Cookieless Stats.
  */
 
-use Drupal\cookieless_stats\Hook\CookielessStatsRequirements;
-use Drupal\Core\Hook\Attribute\LegacyRequirementsHook;
-
 /**
  * Implements hook_schema().
  */
@@ -415,18 +412,4 @@ function cookieless_stats_update_10008(): void {
       ]);
     }
   }
-}
-
-/**
- * Implements hook_requirements().
- *
- * Drupal 11.3 and later skip this and call
- * CookielessStatsRequirements::runtime() directly.
- */
-#[LegacyRequirementsHook]
-function cookieless_stats_requirements(string $phase): array {
-  if ($phase !== 'runtime') {
-    return [];
-  }
-  return \Drupal::service(CookielessStatsRequirements::class)->runtime();
 }

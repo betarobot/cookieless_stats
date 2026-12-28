@@ -26,7 +26,13 @@ class RequirementsTest extends KernelTestBase {
   protected function setUp(): void {
     parent::setUp();
     $this->installConfig(['system', 'cookieless_stats']);
-    $this->container->get('module_handler')->loadInclude('cookieless_stats', 'install');
+  }
+
+  /**
+   * Returns the module's status report entries, collected through the hook.
+   */
+  protected function requirements(): array {
+    return $this->container->get('module_handler')->invoke('cookieless_stats', 'runtime_requirements') ?? [];
   }
 
   /**
@@ -37,14 +43,12 @@ class RequirementsTest extends KernelTestBase {
     // Collect the module's implementations the way the status report does:
     // through the registered hook list, not by calling functions directly.
     $requirements = [];
-    $handler = $this->container->get('module_handler');
     $collect = function (callable $hook, string $module) use (&$requirements): void {
       if ($module === 'cookieless_stats') {
-        $requirements += $hook('runtime');
+        $requirements += $hook();
       }
     };
-    $handler->invokeAllWith('requirements', $collect);
-    $handler->invokeAllWith('runtime_requirements', $collect);
+    $this->container->get('module_handler')->invokeAllWith('runtime_requirements', $collect);
     $this->assertArrayHasKey('cookieless_stats_js_aggregation', $requirements);
   }
 
@@ -53,12 +57,12 @@ class RequirementsTest extends KernelTestBase {
    */
   public function testJsAggregationWarning(): void {
     $this->config('system.performance')->set('js.preprocess', FALSE)->save();
-    $requirements = cookieless_stats_requirements('runtime');
+    $requirements = $this->requirements();
     $this->assertArrayHasKey('cookieless_stats_js_aggregation', $requirements);
-    $this->assertSame(self::warning(), $requirements['cookieless_stats_js_aggregation']['severity']);
+    $this->assertSame(RequirementSeverity::Warning, $requirements['cookieless_stats_js_aggregation']['severity']);
 
     $this->config('system.performance')->set('js.preprocess', TRUE)->save();
-    $this->assertArrayNotHasKey('cookieless_stats_js_aggregation', cookieless_stats_requirements('runtime'));
+    $this->assertArrayNotHasKey('cookieless_stats_js_aggregation', $this->requirements());
   }
 
   /**
@@ -66,22 +70,13 @@ class RequirementsTest extends KernelTestBase {
    */
   public function testClientIpWarning(): void {
     $now = $this->container->get('datetime.time')->getRequestTime();
-    $this->assertArrayNotHasKey('cookieless_stats_client_ip', cookieless_stats_requirements('runtime'));
+    $this->assertArrayNotHasKey('cookieless_stats_client_ip', $this->requirements());
     $this->container->get('state')->set('cookieless_stats.private_ip_seen', $now);
-    $requirements = cookieless_stats_requirements('runtime');
+    $requirements = $this->requirements();
     $this->assertArrayHasKey('cookieless_stats_client_ip', $requirements);
-    $this->assertSame(self::warning(), $requirements['cookieless_stats_client_ip']['severity']);
+    $this->assertSame(RequirementSeverity::Warning, $requirements['cookieless_stats_client_ip']['severity']);
     $this->container->get('state')->set('cookieless_stats.private_ip_seen', $now - 86401);
-    $this->assertArrayNotHasKey('cookieless_stats_client_ip', cookieless_stats_requirements('runtime'));
-  }
-
-  /**
-   * Returns the warning severity for the running core version.
-   */
-  protected static function warning(): mixed {
-    return class_exists(RequirementSeverity::class)
-      ? RequirementSeverity::Warning
-      : REQUIREMENT_WARNING;
+    $this->assertArrayNotHasKey('cookieless_stats_client_ip', $this->requirements());
   }
 
   /**
@@ -89,7 +84,7 @@ class RequirementsTest extends KernelTestBase {
    */
   public function testFilteredSummary(): void {
     $this->installSchema('cookieless_stats', ['cookieless_stats_rejected']);
-    $this->assertSame('Nothing filtered.', (string) cookieless_stats_requirements('runtime')['cookieless_stats_filtered']['description']);
+    $this->assertSame('Nothing filtered.', (string) $this->requirements()['cookieless_stats_filtered']['description']);
 
     $tz = (string) $this->config('system.date')->get('timezone.default') ?: 'UTC';
     $today = Range::dayOf($this->container->get('datetime.time')->getRequestTime(), $tz);
@@ -105,8 +100,8 @@ class RequirementsTest extends KernelTestBase {
         ->fields(['day' => $day, 'page' => $page, 'reason' => $reason, 'count' => $count])
         ->execute();
     }
-    $requirement = cookieless_stats_requirements('runtime')['cookieless_stats_filtered'];
-    $this->assertSame(self::info(), $requirement['severity']);
+    $requirement = $this->requirements()['cookieless_stats_filtered'];
+    $this->assertSame(RequirementSeverity::Info, $requirement['severity']);
     $description = (string) $requirement['description'];
     $this->assertStringContainsString('3 bot user agents', $description);
     $this->assertStringContainsString('1 over the flood limit', $description);
@@ -118,16 +113,7 @@ class RequirementsTest extends KernelTestBase {
    * Without the table (before update 10003) there is no summary.
    */
   public function testFilteredSummaryWithoutTable(): void {
-    $this->assertArrayNotHasKey('cookieless_stats_filtered', cookieless_stats_requirements('runtime'));
-  }
-
-  /**
-   * Returns the info severity for the running core version.
-   */
-  protected static function info(): mixed {
-    return class_exists(RequirementSeverity::class)
-      ? RequirementSeverity::Info
-      : REQUIREMENT_INFO;
+    $this->assertArrayNotHasKey('cookieless_stats_filtered', $this->requirements());
   }
 
   /**
@@ -142,16 +128,16 @@ class RequirementsTest extends KernelTestBase {
     $db->insert('cookieless_stats_rejected')
       ->fields(['day' => $today, 'page' => 'node:1', 'reason' => 'headers', 'count' => 25])
       ->execute();
-    $requirements = cookieless_stats_requirements('runtime');
+    $requirements = $this->requirements();
     $this->assertArrayHasKey('cookieless_stats_headers', $requirements);
-    $this->assertSame(self::warning(), $requirements['cookieless_stats_headers']['severity']);
+    $this->assertSame(RequirementSeverity::Warning, $requirements['cookieless_stats_headers']['severity']);
 
     for ($i = 0; $i < 30; $i++) {
       $db->insert('cookieless_stats_hit')
         ->fields(['ts' => $now, 'day' => $today, 'hour' => 1, 'visitor' => str_repeat('a', 32), 'path' => '/'])
         ->execute();
     }
-    $this->assertArrayNotHasKey('cookieless_stats_headers', cookieless_stats_requirements('runtime'));
+    $this->assertArrayNotHasKey('cookieless_stats_headers', $this->requirements());
   }
 
   /**
@@ -164,7 +150,7 @@ class RequirementsTest extends KernelTestBase {
     $this->container->get('database')->insert('cookieless_stats_rejected')
       ->fields(['day' => $today, 'page' => 'node:1', 'reason' => 'headers', 'count' => 19])
       ->execute();
-    $this->assertArrayNotHasKey('cookieless_stats_headers', cookieless_stats_requirements('runtime'));
+    $this->assertArrayNotHasKey('cookieless_stats_headers', $this->requirements());
   }
 
 }

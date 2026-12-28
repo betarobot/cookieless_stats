@@ -120,9 +120,7 @@ class Rollup {
           $insert->values(['day' => $day] + $row);
         }
         $insert->execute();
-        if (method_exists($savepoint, 'commitOrRelease')) {
-          $savepoint->commitOrRelease();
-        }
+        $savepoint->commitOrRelease();
         unset($savepoint);
       }
       catch (IntegrityConstraintViolationException) {
@@ -155,9 +153,7 @@ class Rollup {
         }
       }
     }
-    if (method_exists($transaction, 'commitOrRelease')) {
-      $transaction->commitOrRelease();
-    }
+    $transaction->commitOrRelease();
     unset($transaction);
   }
 

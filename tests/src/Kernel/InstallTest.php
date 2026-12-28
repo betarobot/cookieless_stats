@@ -65,9 +65,8 @@ class InstallTest extends KernelTestBase {
    */
   public function testRequirementsWarnOnRecentError(): void {
     $this->installConfig(['system']);
-    $this->container->get('module_handler')->loadInclude('cookieless_stats', 'install');
     $time = $this->container->get('datetime.time')->getRequestTime();
-    $this->assertSame(['cookieless_stats_filtered'], array_keys(cookieless_stats_requirements('runtime')));
+    $this->assertSame(['cookieless_stats_filtered'], array_keys($this->requirements()));
 
     $state = $this->container->get('state');
     $state->set('cookieless_stats.last_error', [
@@ -75,19 +74,34 @@ class InstallTest extends KernelTestBase {
       'class' => 'RuntimeException',
       'message' => 'boom',
     ]);
-    $requirements = cookieless_stats_requirements('runtime');
+    $requirements = $this->requirements();
     $this->assertArrayHasKey('cookieless_stats_error', $requirements);
     $description = (string) $requirements['cookieless_stats_error']['description'];
     $this->assertStringContainsString('RuntimeException', $description);
     $this->assertStringContainsString('boom', $description);
-    $this->assertSame([], cookieless_stats_requirements('install'));
 
     $state->set('cookieless_stats.last_error', [
       'time' => $time - 90000,
       'class' => 'RuntimeException',
       'message' => 'old',
     ]);
-    $this->assertSame(['cookieless_stats_filtered'], array_keys(cookieless_stats_requirements('runtime')));
+    $this->assertSame(['cookieless_stats_filtered'], array_keys($this->requirements()));
+  }
+
+  /**
+   * Returns the module's status report entries, collected through the hook.
+   */
+  protected function requirements(): array {
+    return $this->container->get('module_handler')->invoke('cookieless_stats', 'runtime_requirements') ?? [];
+  }
+
+  /**
+   * Hooks run from the attribute classes only.
+   */
+  public function testNoLegacyHooks(): void {
+    $this->container->get('module_handler')->loadInclude('cookieless_stats', 'install');
+    $this->assertFalse(function_exists('cookieless_stats_requirements'));
+    $this->assertFalse(function_exists('cookieless_stats_cron'));
   }
 
   /**

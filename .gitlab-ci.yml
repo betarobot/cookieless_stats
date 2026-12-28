@@ -7,5 +7,6 @@ include:
       - '/includes/include.drupalci.workflows.yml'
 
 variables:
-  # The module supports Drupal 10.3, where only the legacy hook functions run.
-  OPT_IN_TEST_PREVIOUS_MAJOR: 1
+  # Drupal 11 is tested by default; also test the previous minor and Drupal 12.
+  OPT_IN_TEST_PREVIOUS_MINOR: 1
+  OPT_IN_TEST_NEXT_MAJOR: 1
