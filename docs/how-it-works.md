@@ -52,13 +52,17 @@ apart.
 Visit threading: for a hit by visitor V, candidates are V's visits from today
 that were active within the visit timeout.
 
-- If the referrer is on this site and its path is among a candidate's last
-  five paths, the hit continues that candidate (most recently active first).
-  This copes with back/forward and several tabs.
-- A reload (same path as the candidate's last path, with the same or an empty
-  referrer) continues that candidate.
-- Anything else, including external or empty referrers, starts a new visit.
-  The first hit of a visit is its entry.
+The first rule that matches decides, with the most recently active visit first:
+
+1. A reload (same path as the candidate's last path, with an empty referrer or
+   the same internal one) continues that candidate.
+2. If the referrer is on this site and its path is among a candidate's last
+   five paths, the hit continues that candidate. This copes with back/forward
+   and several tabs.
+3. Any other referrer on this site continues the most recently active
+   candidate, for example when the previous page was not tracked.
+4. Otherwise, with an external or empty referrer or without a candidate, a new
+   visit starts. The first hit of a visit is its entry.
 
 Cron computes daily aggregates for each finished day, then deletes raw rows
 older than the raw retention, refreshes the per-node counters and applies the

@@ -60,7 +60,9 @@ views and last-viewed times are imported once on install.
 Settings are at Administration > Configuration > System > Cookieless stats
 (`/admin/config/system/cookieless-stats`). Reports are at Administration >
 Reports > Cookieless stats (`/admin/reports/cookieless-stats`), where
-`?range=7d|30d|90d|12m` or `?from=&to=` (Y-m-d) sets the period.
+`?range=7d|30d|90d|12m` or `?from=&to=` (Y-m-d) sets the period. The default is
+the last 30 days, and totals are compared with the period of the same length
+before it.
 
 | Setting | Default | Notes |
 |---|---|---|
@@ -105,7 +107,9 @@ Statistics module's API and field names are not emulated.
 ### Server-side downloads
 
 Link to `/dl/<path below the public files directory>`, for example
-`/dl/reports/2026.pdf`, to count a download without JavaScript.
+`/dl/reports/2026.pdf`, to count a download without JavaScript. The file must
+exist and its extension must be in "Download file extensions"; otherwise the
+link is not handled and normally ends in "Page not found".
 
 
 ## Privacy summary
