@@ -99,10 +99,19 @@ apply role exclusion; it sets and stores no cookie of its own.
 > recreated from those details or linked to a visit on another day. We keep the
 > pages you view, the files you download, the website you came from (host name
 > only), and a rough device and browser type. Detailed records are deleted
-> after 2 days; only daily totals remain.
+> after 2 days; only daily totals remain. To prevent abuse, a scrambled form of
+> your IP address is also kept for a short time, normally 10 minutes, and then
+> deleted.
 > No data is shared with other parties. If your browser sends a Global Privacy
 > Control or Do Not Track signal, we count only the page you viewed or the file
-> you downloaded: no code is made from your IP address and browser, and the
-> website you came from and your device and browser type are not kept.
+> you downloaded: no visitor code is made, and the website you came from and
+> your device and browser type are not kept. The short-lived scrambled IP address
+> is still used to prevent abuse.
 
-Adjust it to match your retention settings and consult your own legal advice.
+The last paragraph describes the default "Reduce" mode. In "Exclude" mode no view
+or download is recorded; requests that reach the server, such as `/dl/` links,
+only add to a daily total of excluded requests, and the same abuse check
+applies.
+
+Deletion runs on cron, so make sure cron runs regularly. Adjust the text to match
+your retention and flood settings and consult your own legal advice.

@@ -94,7 +94,7 @@ class SettingsForm extends ConfigFormBase {
       '#title' => $this->t('Global Privacy Control and Do Not Track'),
       '#options' => [
         'reduce' => $this->t('Reduce: count the page view and download, without a visitor identifier'),
-        'exclude' => $this->t('Exclude: record nothing'),
+        'exclude' => $this->t('Exclude: record no page view or download'),
         'ignore' => $this->t('Ignore: count like any other visitor'),
       ],
       '#description' => $this->t('Reduced page views count toward page views per page and per hour, but not toward visitors, visits, landing and exit pages, referrers, devices or browsers.'),

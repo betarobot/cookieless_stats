@@ -66,7 +66,7 @@ Reports > Cookieless stats (`/admin/reports/cookieless-stats`), where
 |---|---|---|
 | Excluded roles | administrator | Not tracked. |
 | Excluded paths | `/admin/*`, `/user/*`, `/batch*` | One per line, `*` is a wildcard. |
-| Global Privacy Control and Do Not Track | Reduce | Reduce counts the view or download without a visitor identifier, visit, referrer, device or browser. Exclude records nothing. Ignore counts like any other visitor. |
+| Global Privacy Control and Do Not Track | Reduce | Reduce counts the view or download without a visitor identifier, visit, referrer, device or browser. Exclude records no view or download, only a daily total of excluded requests that reach the server. Ignore counts like any other visitor. |
 | Count only after the visitor engages | Off | Waits for a scroll, click, tap or key press, or 2 seconds of visibility. Filters more bots, but numbers drop. |
 | Bot patterns | Crawlers, AI fetchers, link previewers, monitors, HTTP libraries | Matched against the user agent, ignoring case. Updates add new defaults and keep your edits. |
 | Download file extensions | `7z csv doc docx epub gz odp ods odt pdf ppt pptx rar tgz xls xlsx zip` | Empty turns download counting off. |
@@ -114,8 +114,8 @@ No cookies are set and nothing is stored in the browser. IP addresses, full user
 agents, full referrer URLs and query strings are never stored. To count
 visitors, the server combines the IP address, user agent, language and site host
 with a secret that changes daily. The result identifies a browser for one day
-only. No screen, font, timezone or other device traits are read. Raw rows are
-deleted after 2 days by default; daily totals remain. See
+only. No screen, font, timezone or other device traits are read. Cron deletes raw
+rows after 2 days by default; daily totals remain. See
 [data and privacy](docs/data-and-privacy.md) for every stored field and a
 suggested text for your privacy policy.
 
@@ -130,7 +130,11 @@ suggested text for your privacy policy.
 - **Nothing is counted behind a CDN:** requests without `Accept-Language` are
   treated as bots. Make sure the header reaches PHP; the status report warns
   when most requests lack it.
-- **Counts in Views or tokens do not change:** check that cron runs.
+- **Counts in tokens or node displays do not change, or raw rows are not
+  deleted:** check that cron runs.
+- **A View sorted by views does not change:** set its caching to "Time-based".
+  With the default tag-based caching, the order updates only when content is
+  saved.
 - **Your own visits are missing:** the administrator role is excluded.
 
 
