@@ -46,7 +46,7 @@ class HitControllerTest extends UnitTestCase {
   public function testErrorStoredOncePerHour(): void {
     $store = [];
     $writes = 0;
-    $state = $this->createMock(StateInterface::class);
+    $state = $this->createStub(StateInterface::class);
     $state->method('get')->willReturnCallback(function ($key, $default = NULL) use (&$store) {
       return $store[$key] ?? $default;
     });

@@ -172,7 +172,7 @@ class TrackerTest extends KernelTestBase {
    * Users with an excluded role are not recorded.
    */
   public function testExcludedRole(): void {
-    $account = $this->createMock('Drupal\Core\Session\AccountInterface');
+    $account = $this->createStub('Drupal\Core\Session\AccountInterface');
     $account->method('getRoles')->willReturn(['authenticated', 'administrator']);
     $this->container->set('current_user', $account);
     $this->assertFalse($this->record($this->request()));
@@ -603,7 +603,7 @@ class TrackerTest extends KernelTestBase {
    * Excluded roles and paths are configuration, not traffic: not counted.
    */
   public function testExcludedRoleAndPathNotCounted(): void {
-    $account = $this->createMock('Drupal\Core\Session\AccountInterface');
+    $account = $this->createStub('Drupal\Core\Session\AccountInterface');
     $account->method('getRoles')->willReturn(['authenticated', 'administrator']);
     $this->container->set('current_user', $account);
     $this->assertFalse($this->record($this->request(['p' => '/admin/content'], 'Googlebot/2.1')));
