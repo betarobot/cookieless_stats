@@ -14,7 +14,8 @@ variables:
   OPT_IN_TEST_NEXT_MAJOR: 1
 
 # The template's "next major" jobs follow core's development branch, so test
-# the released Drupal 12 separately. These jobs are not allowed to fail.
+# the released Drupal 12 separately. The template fails its test job on any
+# deprecation notice.
 composer (drupal 12):
   extends: .composer-base
   variables:
